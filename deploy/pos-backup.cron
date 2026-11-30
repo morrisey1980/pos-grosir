@@ -7,10 +7,11 @@
 #   Direktori backup   : /var/backups/pos
 #   Log operasional    : /var/backups/pos/logs/backup.log
 #   Config rclone      : /etc/pos/rclone.conf (di luar repo, izin 0600)
-# <PATH_REPO> adalah placeholder root repo produksi; isi dengan path absolut.
+# Root repo: /home/ferrymorrisey/pos-grosir (host saat ini). Owner boleh
+# menggantinya bila host produksi berbeda; verifikasi tetap wajib sebelum pemasangan.
 # Recipient age sudah diisi (public key). Path flashdisk final: /mnt/pos-flashdisk
 # (dipilih Owner). Mount tetap wajib diverifikasi: test -d /mnt/pos-flashdisk
-# sebelum cron dipasang. <PATH_REPO> masih placeholder menunggu Owner.
+# sebelum cron dipasang.
 # Biner age/rclone memakai path absolut di bawah; jangan mengandalkan PATH cron.
 #
 # Jadwal mengikuti keputusan Owner (08:00–20:00 WIB), bukan contoh lama di
@@ -35,8 +36,8 @@ BACKUP_MAX_STATUS_AGE_HOURS=25
 # aplikasi backup (/var/backups/pos/logs/backup.log). Pastikan direktori
 # logs/ sudah ada dengan izin 0700 sebelum file ini dipasang.
 # Catatan: BACKUP_RCLONE_CONFIG diteruskan scripts ke rclone sebagai RCLONE_CONFIG.
-0 8-20 * * * cd <PATH_REPO> && npm run backup:hourly >> /var/backups/pos/logs/backup.log 2>&1
-5 20 * * * cd <PATH_REPO> && npm run backup:daily >> /var/backups/pos/logs/backup.log 2>&1
-10 20 * * 0 cd <PATH_REPO> && npm run backup:weekly >> /var/backups/pos/logs/backup.log 2>&1
-15 20 1 * * cd <PATH_REPO> && npm run backup:monthly >> /var/backups/pos/logs/backup.log 2>&1
-30 8 * * * cd <PATH_REPO> && npm run backup:healthcheck >> /var/backups/pos/logs/backup.log 2>&1
+0 8-20 * * * cd /home/ferrymorrisey/pos-grosir && npm run backup:hourly >> /var/backups/pos/logs/backup.log 2>&1
+5 20 * * * cd /home/ferrymorrisey/pos-grosir && npm run backup:daily >> /var/backups/pos/logs/backup.log 2>&1
+10 20 * * 0 cd /home/ferrymorrisey/pos-grosir && npm run backup:weekly >> /var/backups/pos/logs/backup.log 2>&1
+15 20 1 * * cd /home/ferrymorrisey/pos-grosir && npm run backup:monthly >> /var/backups/pos/logs/backup.log 2>&1
+30 8 * * * cd /home/ferrymorrisey/pos-grosir && npm run backup:healthcheck >> /var/backups/pos/logs/backup.log 2>&1

@@ -55,7 +55,7 @@ Cron tidak mewarisi environment shell login atau `.env`, sehingga secret/config 
 
 ### C. Isi template cron (tanpa mengaktifkannya)
 
-- [ ] Ganti `<PATH_REPO>` dengan root repo produksi absolut di `deploy/pos-backup.cron`.
+- [x] Root repo di `deploy/pos-backup.cron` sudah diisi: `/home/ferrymorrisey/pos-grosir` (host saat ini). Owner boleh menggantinya bila host produksi berbeda; verifikasi Owner dan approval pemasangan tetap wajib.
 - [ ] Verifikasi nilai template: `CRON_TZ=Asia/Jakarta`, `BACKUP_MAX_STATUS_AGE_HOURS=25`, `BACKUP_RCLONE_CONFIG=/etc/pos/rclone.conf`, `BACKUP_CLOUD_REMOTE=pos-backup:`, `BACKUP_AGE_BIN=/home/ferrymorrisey/.local/bin/age`, `BACKUP_RCLONE_BIN=/home/ferrymorrisey/.local/bin/rclone`, recipient age yang sudah diisi, `BACKUP_FLASHDISK_DIR=/mnt/pos-flashdisk`, dan kelima jadwal (hourly 08:00–20:00, daily 20:05, weekly 20:10, monthly 20:15, healthcheck 08:30). Mount flashdisk belum diverifikasi di host produksi.
 - [ ] Jadwal ini mengikuti keputusan Owner untuk jam operasi 08:00–20:00 WIB; ia sengaja berbeda dari contoh lama di `BACKUP-PLAN.md` §7 (daily 23:59, weekly/monthly 02:00, healthcheck 08:00). `BACKUP-PLAN.md` tidak diubah dalam pekerjaan ini.
 - [ ] Pastikan file template tetap tidak dipasang sampai langkah §5 selesai. Menyimpan file di `deploy/` tidak menjadikan job berjalan.
@@ -65,7 +65,7 @@ Cron tidak mewarisi environment shell login atau `.env`, sehingga secret/config 
 Jalankan dari root repo dengan environment produksi yang sudah diisi. `backup:restore` di bawah **sengaja tanpa `--promote`** agar hanya menulis ke DB temporer.
 
 ```bash
-cd <PATH_REPO>
+cd /home/ferrymorrisey/pos-grosir
 umask 077
 export BACKUP_AGE_IDENTITY_FILE=<PATH_FILE_IDENTITY_0600_DARI_PASSWORD_MANAGER>
 chmod 600 "$BACKUP_AGE_IDENTITY_FILE"
@@ -106,7 +106,7 @@ npm run backup:prune
 
 | Input | Dipakai di | Status |
 |---|---|---|
-| Root repo produksi absolut | `<PATH_REPO>` di template cron | Menunggu Owner |
+| Root repo | `/home/ferrymorrisey/pos-grosir` di template cron (host saat ini) | Sudah diisi; Owner wajib verifikasi dan mengganti bila host produksi berbeda. Pemasangan cron masih menunggu approval |
 | Biner `age` / `age-keygen` / `rclone` | `BACKUP_AGE_BIN` / `BACKUP_RCLONE_BIN` | Sudah tersedia di `/home/ferrymorrisey/.local/bin/` dan terisi |
 | Recipient `age` aktif | `BACKUP_AGE_RECIPIENT` | Sudah tersedia dan terisi (public key) |
 | Identity 0600 lokal sementara | `BACKUP_AGE_IDENTITY_FILE` (hanya env proses saat verify/restore) | Tersedia; wajib dipindahkan ke password manager Owner + 1 cadangan, lalu file sementara dihapus |
