@@ -1,0 +1,411 @@
+// prisma/schema.prisma — sumber kebenaran: ARCHITECTURE.md §2
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL") // "file:./dev.db"
+}
+
+// ---------------------------------------------------------------------------
+// KONVENSI (lihat ADR-2 & ADR-3):
+//  * SQLite TIDAK mendukung blok `enum` Prisma → semua "enum" berupa String
+//    + union type TypeScript di lib/domain/types.ts + validasi Zod di lapisan API.
+//  * Semua uang = Integer Rupiah (tanpa desimal). Semua qty = Integer satuan terkecil.
+//  * ID master data = cuid() (server). ID transaksi & payment = UUID dari client
+//    (wajib untuk offline sync → idempotency). Jangan tambahkan default di Sale.id.
+// ---------------------------------------------------------------------------
+
+model User {
+  id           String    @id @default(cuid())
+  username     String    @unique
+  passwordHash String
+  name         String
+  role         String // "OWNER" | "ADMIN" | "KASIR"
+  isActive     Boolean   @default(true)
+  mustChangePassword Boolean @default(true)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  sessions   Session[]
+  sales      Sale[]
+  payments   Payment[]
+  purchases  Purchase[] // relasi balik Purchase.userId
+  audits     AuditLog[]
+  stockMoves StockMovement[]
+
+  @@index([role, isActive])
+}
+
+model Session {
+  id         String    @id            // sha256(token) — token asli hanya di cookie HttpOnly
+  userId     String
+  expiresAt  DateTime
+  createdAt  DateTime  @default(now())
+  lastSeenAt DateTime  @default(now())
+  userAgent  String?
+  ip         String?
+  revokedAt  DateTime?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Unit {
+  id       String  @id @default(cuid())
+  code     String  @unique   // "PCS", "LUSIN", "KARTON", "BOX", "KG"
+  name     String            // "Pcs", "Lusin", "Karton"
+  // faktor konversi relatif ke SATUAN DASAR GLOBAL.
+  // Keputusan (ADR-4): satuan berbagi skala global agar konversi lintas produk seragam.
+  factor   Int               // PCS=1, LUSIN=12, KARTON=100, BOX=24, KG=1000 (gram)
+  isActive Boolean @default(true)
+
+  baseProducts Product[] // relasi balik Product.baseUnitId
+  productUnits ProductUnit[]
+  priceTiers   ProductPriceTier[]
+  customerPxs  CustomerPrice[]
+  moves        StockMovement[]
+  saleItems    SaleItem[]
+  purchaseItems PurchaseItem[]
+}
+
+// Jembatan produk ↔ satuan: satuan mana yang dipakai produk + faktornya per produk.
+// (mis. Indomie: 1 KARTON = 40 pcs, sedangkan produk lain 1 KARTON = 100 pcs)
+model ProductUnit {
+  id       String @id @default(cuid())
+  productId String
+  unitId   String
+  factor   Int    // qty dalam satuan ini × factor = qty base (wajib ≥1)
+  isDefault Boolean @default(false) // satuan yang dipakai saat scan/input
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  unit    Unit    @relation(fields: [unitId], references: [id])
+
+  @@unique([productId, unitId])
+  @@index([unitId])
+}
+
+model Product {
+  id          String  @id @default(cuid())
+  sku         String  @unique
+  name        String
+  barcode     String? @unique            // scanner HID mengirim string ini
+  description String?
+  baseUnitId  String                     // satuan terkecil (PCS / gram)
+  stockBase   Int     @default(0)         // cache saldo (pcs). Sumber kebenaran = StockMovement
+  minStock    Int     @default(0)        // peringatan stok minimum
+  moqBase     Int     @default(1)         // MOQ dalam satuan dasar
+  costPrice   Int     @default(0)        // ⚠️ RAHASIA OWNER — modal per 1 satuan dasar
+  lastCostPrice Int   @default(0)         // harga beli terakhir (Owner saja)
+  supplierId  String?
+  isActive    Boolean @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  baseUnit    Unit              @relation(fields: [baseUnitId], references: [id])
+  supplier    Supplier?         @relation(fields: [supplierId], references: [id])
+  units       ProductUnit[]
+  priceTiers  ProductPriceTier[]
+  customerPxs CustomerPrice[]
+  movements   StockMovement[]
+  saleItems   SaleItem[]
+  purchaseItems PurchaseItem[]
+
+  @@index([isActive, name])
+  @@index([supplierId])
+}
+
+// Harga bertingkat. Contoh payload tier untuk produk di §7:
+//   {unitId: PCS,   minQty: 1,   priceAmount: 10000}     → ≥1 pcs      Rp10.000/pcs
+//   {unitId: LUSIN, minQty: 1,   priceAmount: 110000}    → ≥12 pcs     Rp110.000/lusin
+//   {unitId: KARTON,minQty: 1,   priceAmount: 1000000}   → ≥100 pcs    Rp1.000.000/karton
+// minQtyBase (materialisasi) = minQty × unit.factor — threshold dalam satuan dasar.
+model ProductPriceTier {
+  id         String  @id @default(cuid())
+  productId  String
+  unitId     String            // satuan tempat harga dinyatakan
+  minQty     Int               // minimum qty (dalam unitId) untuk tier ini
+  minQtyBase Int               // = minQty × Unit.factor (di-cache agar pencarian harga O(1))
+  priceAmount Int              // harga PER unitId, dalam Rupiah
+  priority   Int     @default(0)
+  isActive   Boolean @default(true)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  product Product @relation(fields: [productId], references: [id], onDelete: Cascade)
+  unit    Unit    @relation(fields: [unitId], references: [id])
+
+  @@unique([productId, unitId, minQty])
+  @@index([productId, isActive])
+}
+
+// Harga khusus per pelanggan — MENIMPA seluruh tier saat customerId terpilih pada transaksi.
+model CustomerPrice {
+  id         String  @id @default(cuid())
+  customerId String
+  productId  String
+  unitId     String            // dinyatakan per satuan apa (mis. KARTON)
+  minQty     Int     @default(1)
+  minQtyBase Int     @default(1) // = minQty × factor
+  priceAmount Int              // Rupiah per unitId
+  note       String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  customer Customer @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  product  Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  unit     Unit     @relation(fields: [unitId], references: [id])
+
+  @@unique([customerId, productId, unitId, minQty])
+  @@index([customerId])
+  @@index([productId])
+}
+
+model Customer {
+  id          String  @id @default(cuid())
+  code        String  @unique
+  name        String
+  phone       String?
+  address     String?
+  note        String?
+  limitPiutang Int    @default(0)        // plafon berutang (Rupiah)
+  limitTempo  Int     @default(0)        // tempo hari
+  isActive    Boolean @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  prices  CustomerPrice[]
+  sales   Sale[]
+  payments Payment[]
+
+  @@index([name])
+  @@index([isActive])
+}
+
+model Supplier {
+  id        String  @id @default(cuid())
+  name      String
+  phone     String?
+  address   String?
+  note      String?
+  isActive  Boolean @default(true)
+  createdAt DateTime @default(now())
+
+  products  Product[]
+  purchases Purchase[]
+
+  @@index([isActive])
+}
+
+model StockMovement {
+  id           String  @id @default(cuid())
+  productId    String
+  type         String  // "PURCHASE" | "SALE" | "ADJUSTMENT" | "VOID_SALE" | "INITIAL"
+  qtyDelta     Int     // positif masuk, negatif keluar (satuan dasar)
+  balanceAfter Int     // snapshot saldo setelah gerakan ini (untuk kartu stok)
+  unitId       String?  // satuan asal input (opsional, untuk tampilan)
+  refType      String?  // "Sale" | "Purchase" | "Adjustment"
+  refId        String?  // id record rujukan
+  note         String?  // alasan opname / koreksi
+  userId       String
+  createdAt    DateTime @default(now())
+  syncedAt     DateTime?
+
+  product  Product @relation(fields: [productId], references: [id])
+  unit     Unit?   @relation(fields: [unitId], references: [id])
+  user     User    @relation(fields: [userId], references: [id])
+
+  @@index([productId, createdAt])   // kartu stok / riwayat mutasi
+  @@index([type, createdAt])       // laporan stok harian
+  @@index([refType, refId])
+}
+
+model Sale {
+  id         String   @id                 // ⚠️ UUID dari CLIENT (offline) — tanpa default
+  code       String   @unique              // nomor faktur, juga client-generated (lihat §5.3)
+  customerId String?
+  customerName String?                     // snapshot nama (tetap tampil saat pelanggan dihapus)
+  createdBy  String                       // kasir yang membuat (bukan bisa diedit)
+  paymentType String                      // "TUNAI" | "TEMPO"
+  status     String   @default("COMPLETED") // "COMPLETED" | "VOIDED"
+  source     String   @default("ONLINE")    // "ONLINE" | "OFFLINE"
+
+  subtotal      Int @default(0)           // Σ item sebelum diskon
+  lineDiscount  Int @default(0)
+  globalDiscount Int @default(0)           // diskon global (setting Owner)
+  total         Int @default(0)            // yang harus dibayar
+  paidAmount    Int @default(0)            // terbayar awal (tunai/DP) + pembayaran piutang
+  change        Int @default(0)
+
+  occurredAt   DateTime                    // WAKTU TRANSAKSI asli (dari client)
+  receivedAt   DateTime  @default(now())    // waktu server menerima (audit/skew check)
+  dueDate      DateTime?                   // jatuh tempo = occurredAt + customer.limitTempo
+  isOverdueCached Boolean @default(false)   // penanda cepat untuk laporan (dihitung saat payment)
+
+  voidedAt     DateTime?
+  voidedBy     String?
+  voidReason   String?
+  voidReversalId String?                   // StockMovement pembalikan stok saat void
+
+  printCount   Int   @default(0)           // hitungan cetak ulang (watermark)
+  note         String?
+  syncBatchId  String?                     // batch sync yang membawanya
+  createdAt    DateTime  @default(now())
+
+  customer Customer? @relation(fields: [customerId], references: [id])
+  creator  User      @relation(fields: [createdBy], references: [id])
+  items    SaleItem[]
+  payments Payment[]
+
+  @@index([occurredAt])            // laporan harian/bulanan
+  @@index([createdBy, occurredAt]) // laporan per kasir / limit "shift sendiri"
+  @@index([customerId, occurredAt])
+  @@index([status, occurredAt])
+}
+
+model SaleItem {
+  id           String @id @default(cuid())
+  saleId       String
+  productId    String
+  // snapshot agar riwayat/faktur tidak berubah walau master diedit
+  productName  String
+  sku          String
+  unitId       String
+  unitCode     String
+  qtyBase      Int                      // kuantitas dalam satuan dasar
+  qtyUnit      Int                      // kuantitas yang diketik (dalam unitId)
+  unitFactor   Int                      // snapshot factor
+  tierUnitId   String?                  // tier mana yang dipakai (untuk audit harga)
+  unitPrice    Int                      // harga per satuan dasar (hasil resolvePrice)
+  priceAmount  Int                      // harga tier per unitId (tampilan)
+  discount     Int     @default(0)
+  total        Int                      // (qtyBase × unitPrice) − discount
+  costPrice    Int     @default(0)       // ⚠️ modal snapshot — RAHASIA OWNER, untuk laba/rugi
+
+  sale    Sale    @relation(fields: [saleId], references: [id], onDelete: Cascade)
+  product Product @relation(fields: [productId], references: [id])
+  unit    Unit    @relation(fields: [unitId], references: [id])
+
+  @@index([saleId])
+  @@index([productId])
+}
+
+model Payment {
+  id        String   @id                 // UUID dari CLIENT (offline) — tanpa default
+  saleId    String
+  customerId String?
+  amount    Int                        // Rupiah, > 0
+  method    String                     // "TUNAI" | "TRANSFER" | "QRIS" | "LAIN"
+  kind      String                     // "SALE"  = pembayaran saat transaksi (tunai/DP)
+                                       //         = penerimaan piutang oleh Admin/Owner
+  occurredAt DateTime                  // waktu asli (client)
+  receivedAt DateTime  @default(now())
+  userId    String                     // siapa yang menerima (kasir untuk SALE, Admin/Owner untuk RECEIPT)
+  note      String?
+  syncBatchId String?
+
+  sale     Sale     @relation(fields: [saleId], references: [id], onDelete: Restrict)
+  customer Customer? @relation(fields: [customerId], references: [id])
+  creator  User     @relation(fields: [userId], references: [id])
+
+  @@index([saleId])
+  @@index([customerId, occurredAt])   // riwayat pembayaran per pelanggan
+  @@index([kind, receivedAt])          // laporan penerimaan kas harian
+}
+
+model Purchase {
+  id          String   @id @default(cuid())
+  code        String   @unique          // nomor stok masuk
+  supplierId  String
+  status      String   @default("RECEIVED") // "DRAFT" | "RECEIVED"
+  totalCost   Int      @default(0)      // ⚠️ RAHASIA OWNER (nilai beli)
+  userId      String
+  receivedAt  DateTime @default(now())
+  note        String?
+
+  supplier Supplier        @relation(fields: [supplierId], references: [id])
+  creator  User            @relation(fields: [userId], references: [id])
+  items    PurchaseItem[]
+
+  @@index([receivedAt])
+  @@index([supplierId, receivedAt])
+}
+
+model PurchaseItem {
+  id         String @id @default(cuid())
+  purchaseId String
+  productId  String
+  unitId     String
+  qtyUnit    Int                     // qty dalam satuan pembelian
+  unitFactor Int                    // konversi → base
+  qtyBase    Int
+  unitCost   Int                    // harga beli per satuan dasar ⚠️ OWNER ONLY
+  total      Int
+
+  purchase Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  product  Product  @relation(fields: [productId], references: [id])
+  unit     Unit     @relation(fields: [unitId], references: [id])
+
+  @@index([purchaseId])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  actorName  String?                  // snapshot (user bisa dihapus)
+  actorRole  String?
+  action     String                  // lihat daftar di §4.4
+  entityType String                  // "Sale" | "Product" | "User" | "Session" | ...
+  entityId   String?
+  detail     String?                  // JSON.stringify(diff/summary), ≤ 4KB
+  ip         String?
+  userAgent  String?
+  createdAt  DateTime  @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([createdAt])               // tampilan audit log (terbaru dulu)
+  @@index([actorId, createdAt])
+  @@index([action, createdAt])
+}
+
+model Setting {
+  key       String   @id              // "store_name", "global_discount", "receipt_header", ...
+  value     String                    // selalu string; parsing oleh domain layer
+  updatedBy String?
+  updatedAt DateTime @updatedAt
+}
+
+// ---------------------------------------------------------------------------
+// P0 security: idempotensi sync batch & rate-limit login persisten.
+// Keduanya additive — tidak mengubah tabel yang sudah ada.
+// ---------------------------------------------------------------------------
+
+model SyncBatch {
+  id              String   @id @default(cuid())
+  batchId         String   @unique
+  actorId         String?
+  deviceId        String?
+  status          String   @default("PROCESSING") // "PROCESSING" | "COMPLETED"
+  results         Json?                            // SQLite: TEXT (JSON.stringify)
+  replayCount     Int      @default(0)
+  serverReceivedAt DateTime
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([actorId, createdAt])
+}
+
+model LoginThrottle {
+  id            String   @id @default(cuid())
+  key           String   @unique // `${ip}:${username}` (username sudah dinormalisasi)
+  failures      Int      @default(0)
+  firstFailedAt DateTime @default(now())
+  lockedUntil   DateTime?
+  updatedAt     DateTime @updatedAt
+}

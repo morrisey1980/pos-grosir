@@ -1,0 +1,13 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* Aturan print global — detail per rute cetak ada di app/cetak/** (§6) */
+@media print {
+  .no-print {
+    display: none !important;
+  }
+  a[href]:after {
+    content: none !important;
+  }
+}

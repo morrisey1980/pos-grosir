@@ -1,0 +1,136 @@
+# POS Grosir
+
+Aplikasi point-of-sales (POS) untuk operasional grosir yang dibangun dengan Next.js App Router. Fokus utamanya adalah kebutuhan yang sering tidak tertangani oleh POS ritel sederhana: harga bertingkat per satuan, harga khusus per pelanggan, penjualan tempo/piutang, konversi satuan, dan transaksi kasir yang tetap bisa dicatat saat jaringan putus.
+
+> Status: **MVP / belum produksi-ready**. Lihat [Catatan keamanan](#catatan-keamanan) dan [SECURITY-AUDIT.md](./SECURITY-AUDIT.md) sebelum deploying.
+
+## Stack
+
+| Lapisan | Teknologi |
+| --- | --- |
+| Framework | Next.js 15.5.29 (App Router), React 19.3.1 |
+| Bahasa | TypeScript |
+| Styling | Tailwind CSS 3.4.19 |
+| Data | Prisma 6.19.3 + SQLite |
+| Validasi | Zod 3.25.76 |
+| Testing | Vitest 5.1.2 |
+| Autentikasi | bcryptjs (hash kata sandi), jose (session) |
+| Runtime | Node.js 22+ |
+
+SQLite dipilih untuk MVP agar instalasi tidak memerlukan server database terpisah. Jalur upgrade ke PostgreSQL tercatat di [ARCHITECTURE.md](./ARCHITECTURE.md).
+
+## Prasyarat
+
+- Node.js 22 atau lebih baru
+- npm
+
+## Instalasi
+
+```bash
+npm install
+npx prisma generate
+npm run db:push
+npm run seed
+npm run dev
+```
+
+Buka `http://localhost:3000/login`.
+
+Urutan ini penting: `db:push` membuat skema SQLite sesuai skema Prisma, `generate` menghasilkan Prisma Client yang dipakai aplikasi, dan `seed` mengisi data master serta akun demo. Tanpa `seed`, halaman login tidak memiliki akun yang bisa dipakai.
+
+## Akun demo
+
+Login memakai **username**, bukan email.
+
+| Username | Kata sandi | Role |
+| --- | --- | --- |
+| `owner` | `Owner123!` (atau nilai env `SEED_OWNER_PASSWORD`) | OWNER |
+| `admin` | `Admin123!` | ADMIN |
+| `kasir1` | `Kasir123!` | KASIR |
+
+Semua akun dibuat dengan `mustChangePassword: true`, jadi kata sandi demo wajib diganti saat login pertama. Ini mencegah kredensial contoh tetap aktif di lingkungan yang lebih terbuka.
+
+Data yang dibuat `seed`: 5 satuan, 5 produk dengan harga bertingkat, 3 pelanggan, 2 supplier, pengaturan aplikasi, purchase order `SM-20261128-001`, dan stok awal. Set `SEED_DEMO=1` saat menjalankan seed jika ingin transaksi demo ikut terisi.
+
+## Alur per role
+
+Hak akses berasal dari matriks permission di `src/lib/permissions.ts`, bukan dari pengecekan role yang tersebar di komponen. Ringkasannya:
+
+| Role | Alur utama | Batasan |
+| --- | --- | --- |
+| OWNER | Penjualan, pembelian, stok, harga, pelanggan, supplier, laporan (termasuk profit), kelola pengguna, pengaturan, audit log | Tidak ada |
+| ADMIN | Operasional harian: transaksi, pembelian penerimaan, stok & penyesuaian, harga, pelanggan, supplier, laporan penjualan/stok/produk terlaris | Tidak memiliki `cost.view`, `report.profit`, `user.manage`, `settings.manage`, `audit.view` |
+| KASIR | Membuat penjualan, melihat penjualan milik sendiri, melihat produk & stok, melihat transaksi pelanggan, laporan penjualan sendiri, sinkronisasi transaksi offline | Hanya `sale.create`, `sale.view.self`, `product.view`, `stock.view`, `customer.view.transaction`, `report.sales.self` |
+
+Alur khas kasir: pilih produk → tentukan satuan (harga bertingkat dihitung ulang dari konversi) → pilih pelanggan → pilih Tunai atau TEMPO → cetak struk 58 mm, surat jalan A4, atau faktur A4. Jika perangkat offline, transaksi masuk ke outbox IndexedDB lalu dikirim lewat `POST /api/sync/transactions` saat koneksi kembali. Detail kontrak API ada di [API.md](./API.md).
+
+## Perintah
+
+| Perintah | Fungsi |
+| --- | --- |
+| `npm run dev` | Menjalankan server pengembangan di `http://localhost:3000` |
+| `npm run build` | Build produksi Next.js |
+| `npm run start` | Menjalankan hasil build |
+| `npm run lint` | Menjalankan lint |
+| `npm test` | Menjalankan seluruh test Vitest sekali jalan |
+| `npm run test:watch` | Menjalankan Vitest dalam mode watch |
+| `npm run seed` | Mengisi data master dan akun demo |
+| `npm run db:push` | Menyinkronkan skema Prisma ke SQLite |
+| `npm run db:generate` | Menghasilkan Prisma Client dari skema |
+| `npm run db:reset` | Mengulang skema/data database lokal |
+| `npm run backup:healthcheck` | Memeriksa kesehatan backup (exit 0 = sehat, 1 = gagal) |
+
+Pemeriksaan tipe: `npx tsc --noEmit`.
+
+## Catatan deployment
+
+- `TRUST_PROXY` **tidak diset secara default**. Jangan diset kecuali aplikasi benar-benar berada di belakang reverse proxy tepercaya; bila diset sembarangan, klien dapat memalsukan IP lewat `X-Forwarded-For` untuk menghindari throttle login.
+- Jika diset (`1` atau `"true"`), aplikasi memakai **entri terakhir** `x-forwarded-for` atau `x-real-ip` sebagai IP klien. Tanpa itu, IP dicatat sebagai `unknown` (lihat [Status Remediasi](./SECURITY-AUDIT.md#status-remediasi-30-nov-2026)).
+- `BACKUP_RCLONE_CONFIG` meng-override path config `rclone` untuk offsite; tanpa itu, `RCLONE_CONFIG` memakai default `/etc/pos/rclone.conf`.
+- `BACKUP_MAX_STATUS_AGE_HOURS` mengatur usia maksimal `lastSuccessAt` untuk healthcheck/prune (default 25 jam).
+- `BACKUP_AGE_IDENTITY_FILE` berisi path file identity `age` berizin `0600` yang ditulis sementara dari password manager untuk `verify`/`restore` — bukan literal kunci; jangan menyimpan kunci di env atau repo.
+- Skrip backup terimplementasi; menunggu approval operasional (cron/notifikasi/kunci/drill). Cron backup (08:00–20:00 WIB, `CRON_TZ=Asia/Jakarta`) **baru berupa template, belum diaktifkan** sampai Owner review. `npm run backup:healthcheck` dapat dijalankan manual; belum ada notifikasi eksternal. Rincian: [BACKUP-PLAN.md](./docs/BACKUP-PLAN.md).
+- Akun demo tetap `owner/Owner123!`, `admin/Admin123!`, dan `kasir1/Kasir123!` — login memakai **username**, bukan email (lihat [Akun demo](#akun-demo)).
+- Perintah dev kanonik: `npm run dev -- -H 0.0.0.0`. Log dev: `/tmp/pos-dev.log`; PID: `/tmp/pos-dev.pid`.
+- **Jangan menjalankan `npm run build` saat dev server perlu tetap hidup**: build produksi menimpa direktori `.next` yang dipakai dev server. Hentikan dev server lebih dulu atau build di lingkungan terpisah.
+
+## Verifikasi
+
+- `npm test`: **151 test / 12 file** lolos (3 run berturut, verifikasi 30 Nov 2026).
+- `npx tsc --noEmit`: exit 0, bersih.
+- Build: verifikasi build terakhir — lihat hasil `npm run build` (belum dikonfirmasi lolos pada dokumen ini, jangan menganggap build produksi terverifikasi). Rincian verifikasi remediasi ada di [Status Remediasi](./SECURITY-AUDIT.md#status-remediasi-30-nov-2026).
+
+## Fitur utama
+
+- Harga bertingkat per produk/satuan dan harga khusus per pelanggan.
+- Penjualan Tunai/TEMPO dengan piutang, pembayaran piutang, dan ringkasan piutang.
+- Stok dengan konversi satuan, penyesuaian, pergerakan stok, dan laporan stok.
+- Cetak faktur A4, surat jalan A4, dan struk 58 mm.
+- PWA offline: outbox IndexedDB + sinkronisasi transaksi.
+- RBAC OWNER/ADMIN/KASIR dan audit trail.
+
+## Struktur utama
+
+| Path | Isi |
+| --- | --- |
+| `src/app/api/**/route.ts` | 43 modul route API ( beberapa menyediakan lebih dari satu method) |
+| `src/lib/permissions.ts` | Sumber kebenaran matriks role → permission |
+| `SECURITY-AUDIT.md` | Temuan dan risiko keamanan |
+| `ARCHITECTURE.md` | Keputusan arsitektur dan jalur upgrade database |
+
+## Catatan keamanan
+
+`SECURITY-AUDIT.md` mencatat **9 temuan**: 2 High, 3 Medium, dan 4 Low. Dua temuan High adalah **SYNC-01** (replay race pada sinkronisasi) dan **SYNC-02** (stok negatif bisa ter-commit). Daftar dan deskripsi temuan asli dipertahankan apa adanya.
+
+Per 30 Nov 2026, blocker P0 **SYNC-01**, **SYNC-02**, dan **AUTH-01** (rate limiting login) dinyatakan **Tertutup**, demikian pula 4 temuan review lanjutan (IP spoof, throttle race, replay parsial, scope replay). Rincian bukti dan hasil verifikasi ada di [Status Remediasi](./SECURITY-AUDIT.md#status-remediasi-30-nov-2026).
+
+Temuan lain dalam audit (**AUDIT-01**, **SCOPE-01**, **PRINT-01**, **OBS-01**, **AUTH-02**, **CONFIG-01**) tidak termasuk dalam cakupan remediasi P0 yang diverifikasi pada tanggal tersebut; statusnya mengikuti tabel temuan asli, antara lain CSP/HSTS, CSRF selain `SameSite=Lax`, audit cetak ulang, dan hash chain audit.
+
+Dengan temuan P1/P2 masih terbuka, repositori ini tetap diperlakukan sebagai MVP untuk pengembangan terkontrol, bukan aplikasi produksi yang siap menerima data nyata tanpa tindak lanjut lebih lanjut.
+
+## Link internal
+
+- [ARCHITECTURE.md](./ARCHITECTURE.md) — arsitektur dan jalur migrasi PostgreSQL
+- [API.md](./API.md) — konvensi envelope, daftar endpoint, dan contoh request
+- [SECURITY-AUDIT.md](./SECURITY-AUDIT.md) — temuan keamanan
+- [CHANGELOG.md](./CHANGELOG.md) — ringkasan rilis

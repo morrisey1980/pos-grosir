@@ -1,0 +1,51 @@
+{
+  "name": "pos-grosir",
+  "version": "0.1.0",
+  "private": true,
+  "description": "POS Grosir MVP — Next.js App Router + Prisma + SQLite (backend)",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "next lint",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "seed": "tsx prisma/seed.ts",
+    "db:push": "prisma db push",
+    "db:generate": "prisma generate",
+    "db:reset": "prisma db push --force-reset",
+    "backup:hourly": "tsx scripts/backup.ts --type hourly",
+    "backup:daily": "tsx scripts/backup.ts --type daily",
+    "backup:weekly": "tsx scripts/backup.ts --type weekly",
+    "backup:monthly": "tsx scripts/backup.ts --type monthly",
+    "backup:verify": "tsx scripts/verify-backup.ts",
+    "backup:restore": "tsx scripts/restore.ts",
+    "backup:prune": "tsx scripts/prune.ts",
+    "backup:healthcheck": "tsx scripts/healthcheck.ts",
+    "backup:check": "tsx scripts/backup.ts --dry-run --local-only"
+  },
+  "prisma": {
+    "seed": "tsx prisma/seed.ts"
+  },
+  "dependencies": {
+    "@prisma/client": "6.19.3",
+    "bcryptjs": "3.0.3",
+    "jose": "6.2.18",
+    "next": "15.5.29",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "autoprefixer": "^10.4.20",
+    "postcss": "^8.4.49",
+    "prisma": "6.19.3",
+    "tailwindcss": "3.4.19",
+    "tsx": "4.23.15",
+    "typescript": "^5.7.0",
+    "vitest": "5.1.2"
+  }
+}
