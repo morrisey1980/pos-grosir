@@ -7,7 +7,11 @@ Dokumen ini menjelaskan konvensi respons dan inventarisasi route API. Semua path
 - `POST /api/auth/login` adalah satu-satunya endpoint publik; login memakai **username**, bukan email.
 - Login sukses menetapkan cookie session `sid` dengan atribut `httpOnly` dan `SameSite=Lax`. Kirim cookie ini pada setiap request berikutnya.
 - `GET /api/auth/me` mengembalikan pengguna beserta daftar permission aktif; `POST /api/auth/logout` menghapus session.
-- Belum ada rate limiting pada endpoint login.
+- Rate limiting login sudah aktif (AUTH-01 tertutup): 5 kegagalan per 15 menit menghasilkan `429 RATE_LIMITED` dengan header `Retry-After`.
+
+## Pemeriksaan origin untuk mutasi
+
+Request `POST`, `PATCH`, `PUT`, dan `DELETE` memeriksa header `Origin` dan `Sec-Fetch-Site` di middleware. `Sec-Fetch-Site: cross-site` atau Origin di luar allowlist ditolak dengan `403 CSRF_ORIGIN_MISMATCH`. Allowlist dikonfigurasi lewat `APP_ORIGIN` dan/atau `ALLOWED_ORIGINS` (dipisah koma atau spasi); produksi tanpa allowlist menampilkan warning sekali per proses. Bila allowlist kosong, fallback hanya menerima authority lokal — Host/`nextUrl`/entri terakhir `x-forwarded-host` dibatasi ke localhost/loopback, RFC1918, link-local, `0.0.0.0` eksak, atau IPv6 lokal. `TRUST_PROXY` hanya dikenal sebagai `1`/`true`; dengan `TRUST_PROXY=1` tanpa allowlist, forwarded eksternal ditolak `403`. Review runtime final **PASS**; rincian smoke ada di [SECURITY-AUDIT.md](./SECURITY-AUDIT.md#remediasi-p1-30-nov-2026).
 
 ## Konvensi envelope
 
@@ -241,6 +245,14 @@ Respons memakai status per transaksi, bukan satu status untuk seluruh batch:
 ```
 
 Nilai `status` yang mungkin: `created`, `duplicate`, `recomputed`, `conflict`, `rejected`. `saleId` dan `code` hanya hadir jika transaksi berhasil dibuat atau dikenali. Perlu diperhatikan: audit keamanan mencatat risiko replay race (SYNC-01) dan stok negatif yang ter-commit (SYNC-02) pada jalur ini; lihat [SECURITY-AUDIT.md](./SECURITY-AUDIT.md).
+
+### Akses `GET /api/sync/status?batchId=`
+
+Endpoint ini memakai permission `product.view` yang sudah ada; tidak ada permission `sync.view` baru. Hak aks diferensiasi di lapisan scope data:
+
+- **KASIR** hanya dapat melihat batch yang dibuatnya sendiri (`actorId` sama dengan `userId` sesi). Membaca batch milik OWNER/ADMIN atau kasir lain ditolak `403 SCOPE_DENIED` sebelum audit ditulis.
+- **OWNER/ADMIN** sengaja diizinkan membaca batch milik actor lain untuk keperluan diagnostik/offline support. Setiap pembacaan mencatat satu baris `SYNC_STATUS_VIEWED` dengan `entityType: "SyncBatch"`, `entityId: <batchId>`, dan detail `{ "viewerRole": "<role>", "batchOwnerId": "<actorId|null>" }`.
+- Audit pada endpoint ini memakai `audit()` biasa (best-effort): kegagalan menulis log tidak mengubah respons status. Perubahan role (`USER_ROLE_CHANGED`) dan pengaturan (`SETTINGS_CHANGED`) justru memakai `auditStrictInTx()` di dalam transaksi bisnis, sehingga kegagalan audit meng-rollback perubahan.
 
 ## Catatan RBAC
 

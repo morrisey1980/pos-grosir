@@ -127,7 +127,7 @@ Bagian ini mencatat paket **"default aman"** yang disetujui Owner untuk jalur ba
 
 **Status:** BAK-01–BAK-09 **Tertutup — diverifikasi security 30 Nov 2026**; BAK-10 **BLOCKED (approval operasional)**. Verifikasi ini meninjau kode final dan perilaku kontrak; tidak menjalankan build produksi, cron, prune, promote, maupun drill produksi.
 
-**Catatan angka test:** angka `132 test` pada bagian riwayat [Status Remediasi (30 Nov 2026)](#status-remediasi-30-nov-2026) adalah baseline historis saat verifikasi P0/REV dan sengaja dipertahankan apa adanya. Status terkini: **151 test / 12 file (3 run berturut)**, termasuk cakupan backup.
+**Catatan angka test:** angka `132 test` pada bagian riwayat [Status Remediasi (30 Nov 2026)](#status-remediasi-30-nov-2026) adalah baseline historis saat verifikasi P0/REV dan sengaja dipertahankan apa adanya. Status terkini: **203/203 test (20 file), stabil 2 run berturut pada 30 Nov 2026**, termasuk cakupan backup dan remediasi P1.
 
 | ID | Blocker yang sedang diperbaiki | Perilaku target (kontrak) | Bukti verifikasi security (30 Nov 2026) | Status |
 |---|---|---|---|---|
@@ -152,4 +152,33 @@ BAK-10 adalah blocker operasional, bukan defect kode; ETA dan pemenuhannya berga
 - Isi aktual field `[isi Owner]`, path identity, recipient/kunci, dan credential offsite belum lengkap; bukti uji akses kunci cadangan belum ada.
 
 Status BAK-10 baru boleh berubah setelah Owner menyelesaikan approval operasional dan drill terukur tersedia. Verifikasi kode BAK-01–BAK-09 tidak bergantung pada item-item tersebut.
+
+---
+
+## Remediasi P1 (30 Nov 2026)
+
+Bagian ini adalah catatan tindak lanjut P1, **bukan revisi** temuan di bagian 1–3. Daftar **9 temuan (2 High, 3 Medium, 4 Low)** dan seluruh deskripsi di bagian 2–3 sengaja dipertahankan apa adanya sebagai kondisi per 29 Nov 2026.
+
+**Hasil security review final P1: PASS. Code-ready: YES. Production-ready: NO** — blocker yang tersisa bersifat operasional, bukan defect kode.
+
+| ID | Status | Bukti | Verifikasi |
+| --- | --- | --- | --- |
+| **AUDIT-01** | Tertutup — diverifikasi security 30 Nov 2026 | Seal HMAC-SHA256 disimpan sebagai envelope `__seal` (`v: 1`, `prevHash`, `hash`) di kolom `detail`; `verifyAuditRow()` mencocokkan hash kanonik dan rantai, dengan `GENESIS_HASH` sebagai awal rantai. Alert konsol untuk `ACCESS_DENIED`, `USER_ROLE_CHANGED`, dan `SETTINGS_CHANGED`. | `tests/security/audit-chain.test.ts`: rantai valid, deteksi `hash-mismatch` dan `chain-mismatch`, baris legacy tetap terbaca; verifier `scripts/verify-audit.ts` tidak mencetak detail/secret. `npx tsc --noEmit` exit 0. |
+| **OBS-01** | Tertutup — diverifikasi security 30 Nov 2026 | `auditStrict()` melempar `AppError("INTERNAL")` tanpa membocorkan secret/detail; `auditStrictInTx()` menulis audit dalam transaksi caller yang sama (tanpa transaksi bersarang). Jalur kritis memakainya: `USER_ROLE_CHANGED` di `user.ts` dan `SETTINGS_CHANGED` di `settings.ts`. | `tests/security/audit-strict.test.ts` dan `tests/security/audit-rollback.test.ts`: gagal insert → `INTERNAL`, perubahan role/settings ikut rollback memakai transaksi Prisma/SQLite yang sebenarnya. |
+| **PRINT-01** | Tertutup — diverifikasi security 30 Nov 2026 | Aksi `PRINT_COUNT_INCREMENTED` ditulis setelah `printCount` naik, dengan detail `before`/`after`; `assertScope()` pada `incrementPrintCount()` tetap memblokir KASIR lintas-user. | `tests/security/print-count-audit.test.ts`: route cetak asli + cookie sesi asli menghasilkan satu baris audit per kenaikan dan kasir lintas-actor tetap ditolak. |
+| **SCOPE-01** | Tertutup — diverifikasi security 30 Nov 2026 | `syncStatus()` memakai `assertReplayScope()` dan mencatat `SYNC_STATUS_VIEWED` dengan `viewerRole` serta `batchOwnerId`; akses lintas-actor OWNER/ADMIN sengaja diizinkan dan diaudit. Audit role/settings dipindah ke `auditStrictInTx()` sehingga rollback ketat saat logging gagal. | `tests/security/scope-audit.test.ts` dan `tests/security/audit-rollback.test.ts`: KASIR yang mengambil batch orang lain ditolak `SCOPE_DENIED`, pembacaan OWNER/ADMIN tercatat, rollback role/settings terverifikasi. Lihat juga [API.md](./API.md#akses-get-apisyncstatusbatchid). |
+| **AUTH-02** | Tertutup — diverifikasi security 30 Nov 2026 | Middleware memeriksa `Origin`/`Sec-Fetch-Site` untuk `POST`/`PATCH`/`PUT`/`DELETE`; allowlist `APP_ORIGIN`/`ALLOWED_ORIGINS` mengalahkan origin turunan request. Tanpa allowlist, fallback membatasi authority (Host/`nextUrl`/entri terakhir `x-forwarded-host`) ke localhost/loopback, RFC1918, link-local, `0.0.0.0` eksak, atau IPv6 lokal. `TRUST_PROXY` hanya `1`/`true`. | Review security ulang **PASS**, **Code-ready: YES**. Smoke HTTP same-local/same-LAN lolos CSRF (`400 VALIDATION_ERROR` karena body kosong); cross-local/cross-LAN/evil/cross-site → `403`. Probe forwarded eksternal dengan `TRUST_PROXY=1` tanpa allowlist → `403`. Unit test 13/13 lulus. |
+| **CONFIG-01** | Tertutup — diverifikasi security 30 Nov 2026 | `Strict-Transport-Security: max-age=31536000; includeSubDomains` hanya dikirim saat `NODE_ENV=production`; `Content-Security-Policy-Report-Only` dipakai untuk observasi tanpa `upgrade-insecure-requests`, agar PWA/service worker tetap berfungsi. | `tests/security/headers.test.ts`: tiga header dasar tetap ada, CSP hanya report-only, tidak ada `Access-Control-Allow-Origin: *`. |
+
+### Catatan angka test
+
+npm test: 203/203 test (20 file), stabil 2 run berturut pada 30 Nov 2026; `npx tsc --noEmit` exit 0.
+
+### Risk-acceptance operasional — `AUDIT_SECRET`
+
+`AUDIT_SECRET` **wajib diisi di produksi**. Bila kosong, **tidak ada baris unsealed yang ditulis**; aplikasi mencatat `[audit-alert] AUDIT_SECRET_MISSING_IN_PRODUCTION` dan bisnis tetap berjalan pada jalur `audit()` yang best-effort. Operator tidak boleh mengira audit aktif hanya karena permintaan bisnis berhasil; secret harus disediakan dari password manager sebelum produksi, dan alert tersebut wajib dipantau. Ini adalah risiko operasional yang diterima/dikelola, bukan defect kode.
+
+### Status produksi
+
+Review final P1 **PASS** dan **Code-ready: YES**, tetapi **Production-ready: NO**. Yang masih memblokir bukan kode: env produksi (termasuk `AUDIT_SECRET` dan allowlist origin), cron backup yang masih berupa template dan belum dipasang, belum adanya notifikasi eksternal, kunci/credential serta field `[isi Owner]` yang belum lengkap, mount flashdisk yang belum diverifikasi, dan drill RPO/RTO terukur yang belum tersedia. BAK-10 tetap **BLOCKED (approval operasional)**.
 

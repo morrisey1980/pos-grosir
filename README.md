@@ -84,8 +84,11 @@ Pemeriksaan tipe: `npx tsc --noEmit`.
 
 ## Catatan deployment
 
-- `TRUST_PROXY` **tidak diset secara default**. Jangan diset kecuali aplikasi benar-benar berada di belakang reverse proxy tepercaya; bila diset sembarangan, klien dapat memalsukan IP lewat `X-Forwarded-For` untuk menghindari throttle login.
+- `TRUST_PROXY` **tidak diset secara default**; nilai yang dikenal hanya `1` atau `"true"` (nilai lain diabaikan). Jangan diset kecuali aplikasi benar-benar berada di belakang reverse proxy tepercaya; bila diset sembarangan, klien dapat memalsukan IP lewat `X-Forwarded-For` untuk menghindari throttle login.
 - Jika diset (`1` atau `"true"`), aplikasi memakai **entri terakhir** `x-forwarded-for` atau `x-real-ip` sebagai IP klien. Tanpa itu, IP dicatat sebagai `unknown` (lihat [Status Remediasi](./SECURITY-AUDIT.md#status-remediasi-30-nov-2026)).
+- `APP_ORIGIN` / `ALLOWED_ORIGINS` adalah **allowlist origin untuk mutasi** (`POST`/`PATCH`/`PUT`/`DELETE`), dipisah koma atau spasi. Bila kosong, aplikasi fallback ke origin request agar dev/LAN tetap berfungsi; di produksi kondisi ini memunculkan warning **sekali per proses**. Isi allowlist dengan origin aplikasi yang sah saat deployment (lihat [Remediasi P1](./SECURITY-AUDIT.md#remediasi-p1-30-nov-2026)).
+- Header keamanan: `Strict-Transport-Security` aktif **hanya di produksi** (`NODE_ENV=production`) dan dimaksudkan untuk deployment HTTPS; tidak dikirim di dev/HTTP LAN. `Content-Security-Policy-Report-Only` dipakai untuk observasi (bukan enforce) dan tidak memaksa `upgrade-insecure-requests`. Service worker dan alur notifikasi PWA tidak diubah.
+- `AUDIT_SECRET` (grup audit) **wajib diisi di produksi**: tanpa itu tidak ada baris audit unsealed yang ditulis dan muncul `[audit-alert] AUDIT_SECRET_MISSING_IN_PRODUCTION`. Jangan memakai nilai demo atau menyimpannya di repo.
 - `BACKUP_RCLONE_CONFIG` meng-override path config `rclone` untuk offsite; tanpa itu, `RCLONE_CONFIG` memakai default `/etc/pos/rclone.conf`.
 - `BACKUP_MAX_STATUS_AGE_HOURS` mengatur usia maksimal `lastSuccessAt` untuk healthcheck/prune (default 25 jam).
 - `BACKUP_AGE_IDENTITY_FILE` berisi path file identity `age` berizin `0600` yang ditulis sementara dari password manager untuk `verify`/`restore` — bukan literal kunci; jangan menyimpan kunci di env atau repo.
@@ -96,9 +99,10 @@ Pemeriksaan tipe: `npx tsc --noEmit`.
 
 ## Verifikasi
 
-- `npm test`: **151 test / 12 file** lolos (3 run berturut, verifikasi 30 Nov 2026).
+- `npm test`: **203/203 test (20 file), stabil 2 run berturut (verifikasi 30 Nov 2026).**
 - `npx tsc --noEmit`: exit 0, bersih.
 - Build: verifikasi build terakhir — lihat hasil `npm run build` (belum dikonfirmasi lolos pada dokumen ini, jangan menganggap build produksi terverifikasi). Rincian verifikasi remediasi ada di [Status Remediasi](./SECURITY-AUDIT.md#status-remediasi-30-nov-2026).
+- **Production-ready: NO** — review final P1 `PASS` dan `Code-ready: YES`, tetapi blocker operasional masih ada: env produksi, cron yang masih template, notifikasi eksternal, kunci/credential, mount flashdisk, dan drill RPO/RTO. Ini bukan defect kode; rincian di [Remediasi P1](./SECURITY-AUDIT.md#remediasi-p1-30-nov-2026).
 
 ## Fitur utama
 
@@ -124,9 +128,9 @@ Pemeriksaan tipe: `npx tsc --noEmit`.
 
 Per 30 Nov 2026, blocker P0 **SYNC-01**, **SYNC-02**, dan **AUTH-01** (rate limiting login) dinyatakan **Tertutup**, demikian pula 4 temuan review lanjutan (IP spoof, throttle race, replay parsial, scope replay). Rincian bukti dan hasil verifikasi ada di [Status Remediasi](./SECURITY-AUDIT.md#status-remediasi-30-nov-2026).
 
-Temuan lain dalam audit (**AUDIT-01**, **SCOPE-01**, **PRINT-01**, **OBS-01**, **AUTH-02**, **CONFIG-01**) tidak termasuk dalam cakupan remediasi P0 yang diverifikasi pada tanggal tersebut; statusnya mengikuti tabel temuan asli, antara lain CSP/HSTS, CSRF selain `SameSite=Lax`, audit cetak ulang, dan hash chain audit.
+Temuan P1 **AUDIT-01**, **OBS-01**, **PRINT-01**, **SCOPE-01**, dan **CONFIG-01** juga sudah masuk remediasi P1 dan dinyatakan **Tertutup — diverifikasi security 30 Nov 2026** (seal/rantai audit, `auditStrict`/`auditStrictInTx`, audit cetak ulang, audit `SYNC_STATUS_VIEWED` dengan scope, serta HSTS/CSP report-only). **AUTH-02 juga sudah Tertutup — diverifikasi security 30 Nov 2026**: smoke HTTP same-local/same-LAN lolos CSRF, cross-local/cross-LAN/evil/cross-site ditolak 403, dan probe forwarded eksternal dengan `TRUST_PROXY=1` tanpa allowlist juga ditolak 403. Rincian bukti ada di [Remediasi P1](./SECURITY-AUDIT.md#remediasi-p1-30-nov-2026).
 
-Dengan temuan P1/P2 masih terbuka, repositori ini tetap diperlakukan sebagai MVP untuk pengembangan terkontrol, bukan aplikasi produksi yang siap menerima data nyata tanpa tindak lanjut lebih lanjut.
+Meskipun review kode P1 `PASS` dan `Code-ready: YES`, repositori ini tetap **Production-ready: NO** karena blocker operasional (env produksi, cron, notifikasi, kunci/credential, mount flashdisk, dan drill RPO/RTO), bukan karena defect kode.
 
 ## Link internal
 

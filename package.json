@@ -19,6 +19,7 @@
     "backup:weekly": "tsx scripts/backup.ts --type weekly",
     "backup:monthly": "tsx scripts/backup.ts --type monthly",
     "backup:verify": "tsx scripts/verify-backup.ts",
+    "audit:verify": "tsx scripts/verify-audit.ts",
     "backup:restore": "tsx scripts/restore.ts",
     "backup:prune": "tsx scripts/prune.ts",
     "backup:healthcheck": "tsx scripts/healthcheck.ts",

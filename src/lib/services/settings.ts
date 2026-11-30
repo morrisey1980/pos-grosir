@@ -5,7 +5,7 @@ import { AppError } from "@/lib/api/errors";
 import type { SessionUser } from "@/lib/auth/session";
 import { has } from "@/lib/permissions";
 import { db, withTx } from "./db";
-import { audit } from "./audit";
+import { auditStrictInTx } from "./audit";
 
 export const SETTING_KEYS = [
   "store_name",
@@ -69,6 +69,11 @@ export async function updateSettings(
 ): Promise<SettingsResult> {
   assertManage(session);
   const before = await getSettings();
+  const changes = input.settings.map((s) => ({
+    key: s.key,
+    before: before.values[s.key],
+    after: s.value,
+  }));
 
   await withTx(async (tx) => {
     for (const entry of input.settings) {
@@ -83,20 +88,15 @@ export async function updateSettings(
         update: { value: entry.value, updatedBy: session.userId },
       });
     }
+    // OBS-01: audit ikut transaksi yang sama dengan upsert. Insert audit gagal
+    // → AppError(INTERNAL) → withTx rollback semua perubahan settings.
+    await auditStrictInTx(tx, {
+      actor: session,
+      action: "SETTINGS_CHANGED",
+      entityType: "Setting",
+      detail: { changes },
+    });
   });
 
-  const after = await getSettings();
-  await audit({
-    actor: session,
-    action: "SETTINGS_CHANGED",
-    entityType: "Setting",
-    detail: {
-      changes: input.settings.map((s) => ({
-        key: s.key,
-        before: before.values[s.key],
-        after: s.value,
-      })),
-    },
-  });
-  return after;
+  return await getSettings();
 }

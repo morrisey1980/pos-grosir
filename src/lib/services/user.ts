@@ -5,8 +5,8 @@ import { AppError } from "@/lib/api/errors";
 import type { SessionUser } from "@/lib/auth/session";
 import { hashPassword } from "@/lib/auth/password";
 import { has, type Role } from "@/lib/permissions";
-import { db } from "./db";
-import { audit } from "./audit";
+import { db, withTx } from "./db";
+import { audit, auditStrictInTx } from "./audit";
 
 const userSelect = {
   id: true,
@@ -103,25 +103,30 @@ export async function updateUser(
     throw new AppError("PERMISSION_DENIED", "Owner tidak dapat menonaktifkan atau menurunkan dirinya sendiri");
   }
 
-  const row = await db.user.update({
-    where: { id },
-    data: {
-      ...(input.name !== undefined ? { name: input.name } : {}),
-      ...(input.role !== undefined ? { role: input.role } : {}),
-      ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
-    },
-    select: userSelect,
-  });
-
-  if (input.role !== undefined && input.role !== target.role) {
-    await audit({
-      actor: session,
-      action: "USER_ROLE_CHANGED",
-      entityType: "User",
-      entityId: id,
-      detail: { target: row.username, before: target.role, after: row.role },
+  const row = await withTx(async (tx) => {
+    const updated = await tx.user.update({
+      where: { id },
+      data: {
+        ...(input.name !== undefined ? { name: input.name } : {}),
+        ...(input.role !== undefined ? { role: input.role } : {}),
+        ...(input.isActive !== undefined ? { isActive: input.isActive } : {}),
+      },
+      select: userSelect,
     });
-  }
+
+    if (input.role !== undefined && input.role !== target.role) {
+      // OBS-01: audit strict memakai tx yang sama; kegagalan insert melempar
+      // AppError(INTERNAL) sehingga update role ikut rollback.
+      await auditStrictInTx(tx, {
+        actor: session,
+        action: "USER_ROLE_CHANGED",
+        entityType: "User",
+        entityId: id,
+        detail: { target: updated.username, before: target.role, after: updated.role },
+      });
+    }
+    return updated;
+  });
   return toDto(row);
 }
 

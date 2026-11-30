@@ -212,3 +212,63 @@ describe("SYNC-02 — stok kurang ditolak tanpa commit", () => {
     ).toBe(0);
   });
 });
+
+describe("SYNC-01 — fallback detail AuditLog (legacy + envelope AUDIT-01)", () => {
+  const legacyResults = [
+    { localId: "legacy-item-1", status: "created" as const, saleId: "legacy-sale-1" },
+  ];
+
+  function legacyPayload(batchId: string) {
+    return {
+      batchId,
+      deviceId: "legacy-device",
+      serverReceivedAt: "2026-11-29T00:00:00.000Z",
+      results: legacyResults,
+    };
+  }
+
+  async function writeLegacyAudit(batchId: string, detail: string, actorId: string) {
+    await db.auditLog.create({
+      data: {
+        id: `legacy-${randomUUID()}`,
+        actorId,
+        action: "SYNC_BATCH_RECEIVED",
+        entityType: "SyncBatch",
+        entityId: batchId,
+        detail,
+      },
+    });
+  }
+
+  it.each(["legacy-plain", "sealed-envelope"] as const)(
+    "%s tetap bisa di-replay tanpa membuat baris SyncBatch baru",
+    async (format) => {
+      const owner = await realSession("OWNER");
+      const batchId = newBatchId(format);
+      const payload = legacyPayload(batchId);
+      const detail =
+        format === "legacy-plain"
+          ? JSON.stringify(payload)
+          : JSON.stringify({
+              __data: JSON.stringify(payload),
+              // Seal tidak diverifikasi di fallback; cukup berbentuk envelope.
+              __seal: { v: 1, prevHash: "0".repeat(64), hash: "test-only-hash" },
+            });
+      await writeLegacyAudit(batchId, detail, owner.userId);
+
+      const replay = await processBatch({ batchId, items: [] }, owner);
+
+      expect(replay).toMatchObject({
+        batchId,
+        deviceId: "legacy-device",
+        status: "COMPLETED",
+        replayed: true,
+        replayCount: 1,
+      });
+      expect(replay.results).toEqual(legacyResults);
+      // Fallback historis tidak boleh mengubah tabel SyncBatch / klaim atomik P0.
+      expect(await db.syncBatch.findUnique({ where: { batchId } })).toBeNull();
+      expect(await db.sale.count({ where: { syncBatchId: batchId } })).toBe(0);
+    }
+  );
+});

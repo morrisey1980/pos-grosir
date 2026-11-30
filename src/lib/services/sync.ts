@@ -17,7 +17,7 @@ import { toProductDto, type ProductRow } from "@/lib/serialize/product";
 import { productSelect } from "@/lib/serialize/select";
 import { toCustomerDto, type CustomerRow } from "@/lib/serialize/customer";
 import { db } from "./db";
-import { audit } from "./audit";
+import { audit, auditDetailData } from "./audit";
 import { addPayment } from "./sale";
 import { createSale } from "./sale";
 
@@ -156,8 +156,12 @@ async function findBatch(batchId: string): Promise<StoredBatch | null> {
     orderBy: { createdAt: "desc" },
   });
   if (!legacy?.detail) return null;
+  // AUDIT-01: baris baru menyimpan envelope {__data,__seal}; baris lama JSON polos.
+  // Baca payload aslinya tanpa memverifikasi seal (fallback hanya untuk kompatibilitas).
+  const detail = auditDetailData(legacy.detail);
+  if (!detail) return null;
   try {
-    const parsed = JSON.parse(legacy.detail) as Omit<SyncBatchResult, "replayed">;
+    const parsed = JSON.parse(detail) as Omit<SyncBatchResult, "replayed">;
     if (!Array.isArray(parsed.results)) return null;
     return {
       batchId: parsed.batchId,
@@ -462,6 +466,15 @@ export async function syncStatus(batchId: string, session: SessionUser): Promise
   const row = await findBatch(batchId);
   if (!row) throw AppError.notFound("Batch sync tidak ditemukan");
   assertReplayScope(row, session);
+  // SCOPE-01: lintas-actor OWNER/ADMIN disengaja dan dicatat. Audit biasa:
+  // kegagalan menulis log tidak boleh menggagalkan resume sinkronisasi.
+  await audit({
+    actor: session,
+    action: "SYNC_STATUS_VIEWED",
+    entityType: "SyncBatch",
+    entityId: batchId,
+    detail: { viewerRole: session.role, batchOwnerId: row.actorId },
+  });
   return {
     batchId: row.batchId,
     deviceId: row.deviceId,

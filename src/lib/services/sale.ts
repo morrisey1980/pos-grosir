@@ -1000,18 +1000,29 @@ export async function incrementPrintCount(
   saleId: string,
   session: SessionUser
 ): Promise<{ saleId: string; printCount: number }> {
-  const updated = await withTx(async (tx: Tx) => {
+  const { before, after } = await withTx(async (tx: Tx) => {
     const sale = await tx.sale.findUnique({
       where: { id: saleId },
-      select: { createdBy: true },
+      select: { createdBy: true, printCount: true },
     });
     if (!sale) throw AppError.notFound("Transaksi tidak ditemukan");
     assertScope(session, sale.createdBy, "transaksi");
-    return tx.sale.update({
+    const updated = await tx.sale.update({
       where: { id: saleId },
       data: { printCount: { increment: 1 } },
       select: { printCount: true },
     });
+    return { before: sale.printCount, after: updated.printCount };
   });
-  return { saleId, printCount: updated.printCount };
+
+  // Audit di luar transaksi update agar kegagalan log tidak membatalkan cetak.
+  await audit({
+    actor: session,
+    action: "PRINT_COUNT_INCREMENTED",
+    entityType: "Sale",
+    entityId: saleId,
+    detail: { before, after },
+  });
+
+  return { saleId, printCount: after };
 }

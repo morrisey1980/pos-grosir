@@ -4,8 +4,10 @@
 
 import { NextResponse, type NextRequest } from "next/server";
 import { COOKIE_NAME, verifySessionCookie } from "@/lib/auth/token";
+import { isAllowedOrigin } from "@/lib/api/origin";
 
 const PUBLIC = ["/login", "/api/auth/login"];
+const MUTATION_METHODS = new Set(["POST", "PATCH", "PUT", "DELETE"]);
 
 // rute halaman yang butuh login (kasar; peran penuh di requireSession halaman)
 const PROTECTED_PAGES = [
@@ -23,7 +25,40 @@ const PROTECTED_PAGES = [
   "/cetak",
 ];
 
+/**
+ * AUTH-02 — cek origin untuk mutasi, dijalankan SEBELUM sesi/HMAC dan sebelum
+ * pengecualian rute publik. Origin absen sengaja diizinkan (klien non-browser /
+ * tablet LAN lama); cross-site tetap ditolak walau Origin tidak dikirim.
+ */
+function blockedByOrigin(req: NextRequest): boolean {
+  if (!MUTATION_METHODS.has(req.method.toUpperCase())) return false;
+
+  const site = req.headers.get("sec-fetch-site")?.trim().toLowerCase();
+  if (site === "cross-site") return true;
+
+  const origin = req.headers.get("origin");
+  if (!origin || !origin.trim()) return false;
+
+  // Allowlist kanonik mengalahkan origin turunan request bila dikonfigurasi.
+  return !isAllowedOrigin(req, origin);
+}
+
+function csrfDenied(): NextResponse {
+  return NextResponse.json(
+    {
+      ok: false,
+      error: {
+        code: "CSRF_ORIGIN_MISMATCH",
+        message: "Origin tidak diizinkan untuk operasi ini",
+      },
+    },
+    { status: 403 }
+  );
+}
+
 export default async function middleware(req: NextRequest): Promise<NextResponse> {
+  if (blockedByOrigin(req)) return csrfDenied();
+
   const { pathname } = req.nextUrl;
 
   if (PUBLIC.some((p) => pathname === p || pathname.startsWith(p + "/"))) {
