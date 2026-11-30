@@ -1,0 +1,42 @@
+# TEMPLATE — JANGAN DIPASANG / DIAKTIFKAN sebelum Owner approve DAN secret,
+# identity/key, serta credential terisi. File ini tidak menjalankan apa pun
+# sampai Owner memasangnya secara manual di host produksi.
+#
+# Path kanonik mengikuti docs/BACKUP-PLAN.md §4 dan §7:
+#   DB produksi        : /var/lib/pos/pos.db
+#   Direktori backup   : /var/backups/pos
+#   Log operasional    : /var/backups/pos/logs/backup.log
+#   Config rclone      : /etc/pos/rclone.conf (di luar repo, izin 0600)
+# <PATH_REPO> adalah placeholder root repo produksi; isi dengan path absolut.
+# Recipient age sudah diisi (public key). Path flashdisk final: /mnt/pos-flashdisk
+# (dipilih Owner). Mount tetap wajib diverifikasi: test -d /mnt/pos-flashdisk
+# sebelum cron dipasang. <PATH_REPO> masih placeholder menunggu Owner.
+# Biner age/rclone memakai path absolut di bawah; jangan mengandalkan PATH cron.
+#
+# Jadwal mengikuti keputusan Owner (08:00–20:00 WIB), bukan contoh lama di
+# BACKUP-PLAN.md §7 (23:59 / 02:00 / 08:00). Zona waktu tetap Asia/Jakarta.
+CRON_TZ=Asia/Jakarta
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+# Environment eksplisit: cron tidak mewarisi .env shell login, jadi semua
+# nilai yang dibutuhkan job backup dideklarasikan di sini.
+BACKUP_DIR=/var/backups/pos
+BACKUP_DB_PATH=/var/lib/pos/pos.db
+BACKUP_AGE_BIN=/home/ferrymorrisey/.local/bin/age
+BACKUP_RCLONE_BIN=/home/ferrymorrisey/.local/bin/rclone
+BACKUP_AGE_RECIPIENT=age1qyms6vtfh8vzd2ffpk73asrkep5vyfz6tp3mekjly6z6n5k8k93s0ca309
+BACKUP_RCLONE_CONFIG=/etc/pos/rclone.conf
+BACKUP_CLOUD_REMOTE=pos-backup:
+BACKUP_FLASHDISK_DIR=/mnt/pos-flashdisk
+BACKUP_MAX_STATUS_AGE_HOURS=25
+
+# Semua stdout/stderr job cron ditulis ke log kanonik yang sama dengan log
+# aplikasi backup (/var/backups/pos/logs/backup.log). Pastikan direktori
+# logs/ sudah ada dengan izin 0700 sebelum file ini dipasang.
+# Catatan: BACKUP_RCLONE_CONFIG diteruskan scripts ke rclone sebagai RCLONE_CONFIG.
+0 8-20 * * * cd <PATH_REPO> && npm run backup:hourly >> /var/backups/pos/logs/backup.log 2>&1
+5 20 * * * cd <PATH_REPO> && npm run backup:daily >> /var/backups/pos/logs/backup.log 2>&1
+10 20 * * 0 cd <PATH_REPO> && npm run backup:weekly >> /var/backups/pos/logs/backup.log 2>&1
+15 20 1 * * cd <PATH_REPO> && npm run backup:monthly >> /var/backups/pos/logs/backup.log 2>&1
+30 8 * * * cd <PATH_REPO> && npm run backup:healthcheck >> /var/backups/pos/logs/backup.log 2>&1
