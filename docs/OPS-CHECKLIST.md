@@ -31,7 +31,7 @@ Cron tidak mewarisi environment shell login atau `.env`, sehingga secret/config 
 - [x] Keypair `age` sudah digenerate; recipient aktif `age1qyms6vtfh8vzd2ffpk73asrkep5vyfz6tp3mekjly6z6n5k8k93s0ca309` sudah diisi di `deploy/pos-backup.cron` dan `.env.example`. Recipient adalah public key; private key tidak pernah ditampilkan atau disimpan di repo.
 - [ ] Pindahkan identity dari file 0600 lokal sementara `/home/ferrymorrisey/.local/share/pos/age.key` ke password manager Owner **dan** satu salinan cadangan yang disetujui, lalu hapus file sementara setelah tersimpan aman. Catat pemegang cadangan dan medianya; jangan mengarang identitas.
 - [x] SSH key GitHub untuk Owner sudah digenerate: public key di `~/.ssh/id_ed25519_pos.pub` (dilaporkan Owner). Private key tidak dicatat di sini.
-- [ ] Isi semua placeholder `[isi Owner]` di `docs/BACKUP-KEY-RUNBOOK.md` (§2 pemegang/lokasi, §5 uji akses, §6 path identity dan recipient aktif). Penulis dokumen sengaja tidak mengisi nilai tersebut.
+- [x] Placeholder Owner sudah diisi pada 5 Des 2026: Ferry Morrissey (pemegang utama & cadangan), Bitwarden (password manager), flashdisk fisik (media offline).
 - [ ] Gunakan `BACKUP_AGE_IDENTITY_FILE` **hanya sebagai path file 0600**, bukan literal kunci. Path lokal di atas bersifat sementara; setelah identity tersimpan di password manager, tulis sementara dari sana ke file di luar repo/direktori backup saat `verify`/`restore`, lalu hapus setelah selesai:
 
   ```bash
@@ -110,7 +110,7 @@ npm run backup:prune
 | Biner `age` / `age-keygen` / `rclone` | `BACKUP_AGE_BIN` / `BACKUP_RCLONE_BIN` | Sudah tersedia di `/home/ferrymorrisey/.local/bin/` dan terisi |
 | Recipient `age` aktif | `BACKUP_AGE_RECIPIENT` | Sudah tersedia dan terisi (public key) |
 | Identity 0600 lokal sementara | `BACKUP_AGE_IDENTITY_FILE` (hanya env proses saat verify/restore) | Tersedia; wajib dipindahkan ke password manager Owner + 1 cadangan, lalu file sementara dihapus |
-| Nama entry password manager + pemegang cadangan + lokasi offline | `[isi Owner]` di runbook kunci | Menunggu Owner |
+| Nama entry password manager + pemegang cadangan + lokasi offline | §2 BACKUP-KEY-RUNBOOK.md | Terisi — Ferry Morrissey / Bitwarden / flashdisk fisik (5 Des 2026) |
 | SSH key GitHub (public) | `~/.ssh/id_ed25519_pos.pub` | Sudah digenerate; private key tidak dicatat |
 | Path flashdisk | `BACKUP_FLASHDISK_DIR` | `/mnt/pos-flashdisk` sudah dipilih Owner; mount belum diverifikasi di host produksi |
 | Kredensial remote `pos-backup:` | `/etc/pos/rclone.conf` (di luar repo) | Menunggu Owner |

@@ -21,8 +21,8 @@
 ```bash
 set -euo pipefail
 umask 077
-# Tulis sementara identity dari password manager Owner `[isi Owner]` ke file 0600 di luar repo/direktori backup.
-export BACKUP_AGE_IDENTITY_FILE=/secure/path/age.key   # ganti sesuai lokasi `[isi Owner]`
+# Tulis sementara identity dari password manager Owner Bitwarden milik Ferry Morrissey ke file 0600 di luar repo/direktori backup.
+export BACKUP_AGE_IDENTITY_FILE=/secure/path/age.key   # ganti sesuai path aman di luar repo/direktori backup; jangan tulis kunci di sini
 <perintah-pengambilan-dari-password-manager> > "$BACKUP_AGE_IDENTITY_FILE"
 chmod 600 "$BACKUP_AGE_IDENTITY_FILE"
 trap 'rm -f "$BACKUP_AGE_IDENTITY_FILE"' EXIT
@@ -35,11 +35,11 @@ age -d -i "$BACKUP_AGE_IDENTITY_FILE" -o <PATH_RESTORE_TMP>/restore.db.gz \
 
 | Salinan | Lokasi / identitas | Pemegang | Catatan |
 |---|---|---|---|
-| Utama | Password manager Owner — `[isi Owner]` | Owner `[isi Owner]` | Entry berisi private key/passphrase `age`. |
-| Cadangan | `[isi Owner]` (salinan terenkripsi di password manager / media offline) | Pemegang cadangan: `[isi Owner]` | **Perlu approval Owner** untuk nama pemegang dan lokasi offline. Jangan mengarang identitas. |
-| Recipient publik | `[isi Owner]` (mis. disimpan di config deploy sebagai `age1...`) | Owner / operator teknis | Recipient bukan secret, tetapi tetap jangan ditempel di log publik. |
+| Utama | Password manager Owner — Bitwarden milik Ferry Morrissey | Owner Ferry Morrissey | Entry berisi private key/passphrase `age`. |
+| Cadangan | Flashdisk fisik milik Ferry Morrissey (dicabut/di luar mesin server saat tidak dipakai) | Pemegang cadangan: Ferry Morrissey | Nama pemegang dan lokasi offline sudah disetujui Owner pada 5 Des 2026. Jangan mengarang identitas lain. |
+| Recipient publik | `age1qyms6vtfh8vzd2ffpk73asrkep5vyfz6tp3mekjly6z6n5k8k93s0ca309` (disimpan di config deploy) | Owner / operator teknis | Recipient bukan secret, tetapi tetap jangan ditempel di log publik. |
 
-- **Catatan approval Owner:** nama pemegang cadangan dan lokasi/offline media wajib diisi dan disetujui oleh Owner sebelum salinan cadangan dibuat atau dipindahkan. Field `[isi Owner]` di atas sengaja tidak diisi oleh penulis dokumen.
+- **Catatan approval Owner:** nama pemegang cadangan dan lokasi offline sudah diisi dan disetujui Owner pada 5 Des 2026 (Ferry Morrissey; flashdisk fisik milik Ferry Morrissey). Jangan mengubah identitas/lokasi tanpa approval Owner baru.
 - Simpan catatan versi kunci (recipient mana yang aktif, kapan dibuat, kapan dirotasi) di password manager Owner, bukan di repo.
 
 ## 3. Prosedur emergency decrypt
@@ -59,7 +59,7 @@ umask 077
 mkdir -p /var/backups/pos/restore-tmp
 cd /var/backups/pos/restore-tmp
 ARCHIVE="pos-YYYYMMDD-HHMMSS.db.gz.age"
-export BACKUP_AGE_IDENTITY_FILE=/secure/path/age.key   # path file 0600, ditulis sementara dari password manager `[isi Owner]`
+export BACKUP_AGE_IDENTITY_FILE=/secure/path/age.key   # path file 0600, ditulis sementara dari password manager Bitwarden milik Ferry Morrissey
 <perintah-pengambilan-dari-password-manager> > "$BACKUP_AGE_IDENTITY_FILE"
 chmod 600 "$BACKUP_AGE_IDENTITY_FILE"
 trap 'rm -f "$BACKUP_AGE_IDENTITY_FILE"' EXIT
@@ -89,7 +89,7 @@ age-keygen -o /secure/path/backup-new.key   # ganti path aman di luar repo
 2. **Update recipient** di konfigurasi backup/secret store Owner. Pastikan proses backup memakai recipient baru; identity lama masih tersedia untuk dekripsi sementara.
 3. **Re-encrypt arsip** yang perlu tetap dipulihkan: dekripsi ciphertext lama ke direktori temporer, lalu enkripsi ulang dengan recipient baru, buat sidecar `.sha256` baru, dan publish sebagai ciphertext `.db.gz.age` baru. Jangan pernah meninggalkan `.db`/`.gz` di direktori backup final.
 4. **Verifikasi semua manifest**: untuk tiap arsip hasil rotasi, cek sidecar (`sha256sum -c`), `ciphertextSha256`, `plaintextSha256` saat dekripsi uji, `integrityCheck`, dan `rowCounts`. Gunakan `BACKUP_AGE_IDENTITY_FILE` dengan file 0600 sementara sesuai §3 untuk dekripsi uji. Pastikan symlink `latest.db.gz.age` / `previous.db.gz.age` tetap menunjuk ciphertext yang valid.
-5. **Revoke/replace old key** di password manager Owner dan pada pemegang cadangan hanya setelah langkah 4 lolos untuk seluruh arsip. Perbarui juga catatan `[isi Owner]` di §2.
+5. **Revoke/replace old key** di password manager Owner dan pada pemegang cadangan hanya setelah langkah 4 lolos untuk seluruh arsip. Perbarui juga catatan pemegang, lokasi, dan entry password manager di §2.
 6. **Uji akses** setelah rotasi: lakukan restore drill ke DB temporer dengan key baru (lihat §3 dan `BACKUP-PLAN.md` §8). Pastikan emergency decrypt dari salinan cadangan juga berhasil.
 7. Catat tanggal rotasi, recipient lama/baru, arsip yang dienkripsi ulang, dan hasil verifikasi. Jangan klaim rotasi selesai sebelum uji akses cadangan lolos.
 
@@ -97,13 +97,13 @@ age-keygen -o /secure/path/backup-new.key   # ganti path aman di luar repo
 
 ## 5. Uji akses bulanan & pencatatan pemegang
 
-- **Bulanan**: uji akses ke entry password manager Owner **dan** ke salinan cadangan `[isi Owner]`. Uji meliputi: tulis identity sementara 0600 dan set `BACKUP_AGE_IDENTITY_FILE` → `sha256sum -c` → `age -d -i "$BACKUP_AGE_IDENTITY_FILE"` ke direktori temporer → `gzip -t` → `PRAGMA integrity_check` → hapus plaintext temporer **dan** file identity.
+- **Bulanan**: uji akses ke entry password manager Owner **dan** ke salinan cadangan di flashdisk fisik milik Ferry Morrissey. Uji meliputi: tulis identity sementara 0600 dan set `BACKUP_AGE_IDENTITY_FILE` → `sha256sum -c` → `age -d -i "$BACKUP_AGE_IDENTITY_FILE"` ke direktori temporer → `gzip -t` → `PRAGMA integrity_check` → hapus plaintext temporer **dan** file identity.
 - Catat dalam log operasional:
   - tanggal uji;
-  - siapa yang menguji (`[isi Owner]`);
+  - siapa yang menguji (Ferry Morrissey);
   - salinan yang diuji (utama/cadangan);
   - hasil (lolos/gagal) dan tindak lanjut bila gagal;
-  - daftar pemegang kunci saat ini: Owner `[isi Owner]`, cadangan `[isi Owner]`.
+  - daftar pemegang kunci saat ini: Owner Ferry Morrissey, cadangan Ferry Morrissey.
 - Jika uji cadangan gagal, itu insiden: perbaiki akses sebelum menganggap 3-2-1 terpenuhi.
 - Uji akses adalah pendamping restore drill bulanan di `BACKUP-PLAN.md`; keduanya tercatat terpisah.
 
@@ -111,11 +111,11 @@ age-keygen -o /secure/path/backup-new.key   # ganti path aman di luar repo
 
 | Item | Status | Keterangan |
 |---|---|---|
-| Nama/identitas pemegang cadangan | **Menunggu Owner** | Ditandai `[isi Owner]`; jangan mengarang nama. |
-| Lokasi offline salinan cadangan | **Menunggu Owner** | Ditandai `[isi Owner]`; jangan mengarang lokasi/media. |
-| Nama entry password manager utama | **Menunggu Owner** | Ditandai `[isi Owner]`. |
+| Nama/identitas pemegang cadangan | **Terisi — Ferry Morrissey (5 Des 2026)** | Disetujui Owner; jangan mengarang nama lain. |
+| Lokasi offline salinan cadangan | **Terisi — flashdisk fisik milik Ferry Morrissey (5 Des 2026)** | Dicabut/di luar mesin server saat tidak dipakai; jangan mengarang lokasi lain. |
+| Nama entry password manager utama | **Terisi — Bitwarden milik Ferry Morrissey (5 Des 2026)** | Entry milik Ferry Morrissey; isi/private key tidak boleh dicatat di dokumen/repo. |
 | Path file identity sementara | **Menunggu Owner** | Contoh `/secure/path/age.key` untuk `BACKUP_AGE_IDENTITY_FILE`; wajib di luar repo/direktori backup, izin `0600`, ditulis sementara dari password manager lalu dihapus. |
-| Recipient aktif saat ini | **Menunggu Owner** | Isi setelah key final dibuat/dirotasi oleh Owner. |
+| Recipient aktif saat ini | **Terisi — `age1qyms6vtfh8vzd2ffpk73asrkep5vyfz6tp3mekjly6z6n5k8k93s0ca309` (5 Des 2026)** | Public key, aman di repo; private key tidak pernah dicatat. |
 | Pengaktifan cron backup & healthcheck | **Menunggu Owner review** | Template ada di `BACKUP-PLAN.md` §7; belum diaktifkan. Belum ada notifikasi eksternal. |
 
-> Dokumen ini tidak menyatakan kunci tertentu sudah dibuat, sudah dirotasi, atau sudah diuji. Semua '[isi Owner]' dan status menunggu di atas harus dilengkapi oleh Owner.
+> Dokumen ini tidak menyatakan kunci tertentu sudah dibuat, sudah dirotasi, atau sudah diuji. Identitas pemegang, lokasi salinan, entry password manager, dan recipient sudah dicatat sebagai data Owner pada 5 Des 2026; path file identity sementara dan pengaktifan cron masih menunggu keputusan/review Owner.
