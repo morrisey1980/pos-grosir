@@ -1,6 +1,6 @@
 # Backup Plan — POS Grosir MVP
 
-> Dokumen arsitektur/operasional. Spesifikasi ini mengikuti paket **"default aman"** yang disetujui Owner pada **30 Nov 2026**; terimplementasi; menunggu approval operasional (cron/notifikasi/kunci/drill). Perlakukan sebagai kontrak target, **bukan bukti bahwa produksi sudah siap**.  
+> Dokumen arsitektur/operasional. Spesifikasi ini mengikuti paket **"default aman"** yang disetujui Owner pada **30 Nov 2026**; terimplementasi. Status operasional per **5 Des 2026**: **cron jam operasional aktif via crontab user** (hourly 08:00–20:00 WIB + healthcheck 20:30, wrapper di `/home/ferrymorrisey/.local/bin/`), **offsite Google Drive aktif** dengan readback hash identik, **drill RPO/RTO LULUS terukur**. Masih menunggu Owner: notifikasi eksternal, crontab di luar jam operasional, `APP_ORIGIN`/`ALLOWED_ORIGINS`, client_id rclone sendiri. Perlakukan dokumen ini sebagai kontrak target, **bukan bukti bahwa produksi sudah siap**.
 > Berlaku untuk: Next.js 15 App Router + TypeScript + Prisma + SQLite + PWA offline-first.  
 > Zona waktu operasi: `Asia/Jakarta`.
 
@@ -10,16 +10,16 @@
 
 | Metrik | Target | Definisi operasional | Status saat ini |
 |---|---:|---|---|
-| **RPO** | ≤ 1 jam | Kehilangan data maksimal setara 1 jam transaksi terakhir yang sudah tersinkron ke server. Direncanakan lewat snapshot hourly pada jam operasi setelah cron diaktifkan. | **Target — perlu dibuktikan dengan drill terukur setelah cron diaktifkan.** |
-| **RTO** | ≤ 30 menit | Dari insiden terdeteksi hingga layanan POS dapat melayani kasir lagi dengan data terverifikasi. | **Target — perlu dibuktikan dengan drill terukur setelah cron diaktifkan.** |
+| **RPO** | ≤ 1 jam | Kehilangan data maksimal setara 1 jam transaksi terakhir yang sudah tersinkron ke server. Direncanakan lewat snapshot hourly pada jam operasi. | **Tercapai pada jam operasional** — cron hourly 08:00–20:00 WIB aktif (13 run/hari) → maks 1 jam. Di luar jam operasi (20:00–08:00) RPO efektif bisa ~12 jam karena crontab malam belum dipasang (menunggu Owner). |
+| **RTO** | ≤ 30 menit | Dari insiden terdeteksi hingga layanan POS dapat melayani kasir lagi dengan data terverifikasi. | **LULUS — drill terukur 5 Des 2026**: backup 1,11 s; restore 1,06 s; gabungan ~2,17 s ≤ 1800 s. |
 
-> RPO/RTO di atas adalah target desain, bukan angka yang sudah terukur. Belum ada drill terukur dan cron belum diaktifkan (lihat §7), jadi jangan melaporkan target ini sebagai "tercapai".
+> Angka drill di atas berasal dari restore drill 5 Des 2026 (laporan: `/home/ferrymorrisey/pos-backups/drill-report.txt`, di luar repo; ciphertext 28086 byte; rowCounts Sale=5 Product=6 Customer=3 AuditLog=64). RPO/RTO tetap target desain yang wajib diuji ulang berkala — jangan melaporkan angka ini tanpa menyebut tanggal drill.
 
 ### Asumsi jam operasional
 
 - Toko beroperasi **08:00–20:00 WIB**, Senin–Minggu (sesuaikan jika berubah).
-- Rencana: snapshot hourly setiap jam pada jam operasi; daily setelah tutup. Jadwal ini **baru berupa template cron** dan belum berjalan (§7).
-- Di luar jam operasi, RPO efektif menjadi jarak ke daily/last hourly sukses.
+- Snapshot hourly berjalan setiap jam pada jam operasi via crontab user; daily/weekly/monthly belum ada di crontab aktif (§7).
+- Di luar jam operasi, RPO efektif menjadi jarak ke daily/last hourly sukses (bisa ~12 jam; crontab malam menunggu keputusan Owner).
 - Restore drill dilakukan di lingkungan terisolasi (DB temporer), bukan langsung menimpa produksi.
 
 ### Prinsip
@@ -35,7 +35,7 @@
 
 | Item | Contoh/path | Catatan |
 |---|---|---|
-| Database SQLite produksi | `/var/lib/pos/pos.db` (rekomendasi) | Sumber kebenaran transaksi, stok, piutang, audit. Bukan artefak backup. |
+| Database SQLite produksi | `/home/ferrymorrisey/pos-grosir/prisma/dev.db` (rekomendasi) | Sumber kebenaran transaksi, stok, piutang, audit. Bukan artefak backup. |
 | Snapshot ciphertext lokal | `hourly/pos-YYYYMMDD-HHMMSS.db.gz.age`, `daily/...`, `weekly/...`, `monthly/...` | Satu-satunya bentuk snapshot yang dipublikasikan di direktori backup; dienkripsi dengan `age` sebelum publish. |
 | Symlink ciphertext | `latest.db.gz.age`, `previous.db.gz.age` | Keduanya adalah symlink yang **targetnya ciphertext** `.db.gz.age`, bukan file/tautan ke `.db` plaintext. |
 | Sidecar checksum | `pos-YYYYMMDD-HHMMSS.db.gz.age.sha256` | Dibuat dan diverifikasi. Format wajib: `<hash>  <basename>` (dua spasi), mis. `<sha256>  pos-20261130-080000.db.gz.age`. |
@@ -82,12 +82,12 @@ Pilihan utama: `VACUUM INTO`
 # Contoh konseptual — jangan dijalankan sembarangan di produksi tanpa prosedur
 set -euo pipefail
 umask 077
-BASE="/var/backups/pos/.tmp/pos-20261130-080000"
-DST="/var/backups/pos/hourly/pos-20261130-080000.db.gz.age"
+BASE="/home/ferrymorrisey/pos-backups/.tmp/pos-20261130-080000"
+DST="/home/ferrymorrisey/pos-backups/hourly/pos-20261130-080000.db.gz.age"
 RECIPIENT="age1...recipient..."
 
 # 1. Plaintext HANYA di .tmp
-sqlite3 "/var/lib/pos/pos.db" "PRAGMA busy_timeout=5000; VACUUM INTO '$BASE.db';"
+sqlite3 "/home/ferrymorrisey/pos-grosir/prisma/dev.db" "PRAGMA busy_timeout=5000; VACUUM INTO '$BASE.db';"
 sqlite3 "$BASE.db" "PRAGMA integrity_check;"
 sqlite3 "$BASE.db" "SELECT COUNT(*) FROM Sale;"   # lihat rowCounts di manifest
 
@@ -162,10 +162,10 @@ Snapshot **gagal** (tidak dipublish, tidak di-prune, status tidak ditandai sukse
 ### Rekomendasi layout
 
 ```text
-/var/lib/pos/
-  pos.db                      # DB produksi (bukan di public/, bukan di web root)
+/home/ferrymorrisey/pos-grosir/prisma/
+  dev.db                      # DB yang dibackup (bukan di public/, bukan di web root)
 
-/var/backups/pos/
+/home/ferrymorrisey/pos-backups/
   .tmp/                       # plaintext sementara (VACUUM INTO + gzip), dihapus via trap EXIT; sweeper stale >24 jam
   hourly/                     # hanya ciphertext .db.gz.age + manifest/checksum
   daily/                      # hanya ciphertext .db.gz.age + manifest/checksum
@@ -194,7 +194,7 @@ Snapshot **gagal** (tidak dipublish, tidak di-prune, status tidak ditandai sukse
 
 ```env
 # Contoh produksi
-DATABASE_URL="file:/var/lib/pos/pos.db"
+DATABASE_URL="file:/home/ferrymorrisey/pos-grosir/prisma/dev.db"
 # SESSION_SECRET dan secret lain tetap di secret store/env runtime, bukan di backup plaintext
 # Identitas age: HANYA di env proses/password manager, bukan di repo atau .env
 ```
@@ -224,7 +224,7 @@ Manifest ditulis per snapshot dan ikut disalin/dirujuk saat verifikasi. Contoh d
   "hostname": "pos-toko-01",
   "appVersion": "0.1.0",
   "gitCommit": null,
-  "dbPath": "/var/lib/pos/pos.db",
+  "dbPath": "/home/ferrymorrisey/pos-grosir/prisma/dev.db",
   "snapshotFile": "pos-20261130-080000.db.gz.age",
   "localSnapshotFile": "pos-20261130-080000.db",
   "compressedFile": "pos-20261130-080000.db.gz",
@@ -284,14 +284,14 @@ Contoh `age`:
 
 ```bash
 # Enkripsi artefak di .tmp sebelum publish/upload
-age -r age1...recipient... -o /var/backups/pos/.tmp/pos-20261130-080000.db.gz.age \
-  /var/backups/pos/.tmp/pos-20261130-080000.db.gz
+age -r age1...recipient... -o /home/ferrymorrisey/pos-backups/.tmp/pos-20261130-080000.db.gz.age \
+  /home/ferrymorrisey/pos-backups/.tmp/pos-20261130-080000.db.gz
 
 # Hapus plaintext/.gz (finally), baru publish ciphertext secara atomik
-rm -f /var/backups/pos/.tmp/pos-20261130-080000.db \
-      /var/backups/pos/.tmp/pos-20261130-080000.db.gz
-mv /var/backups/pos/.tmp/pos-20261130-080000.db.gz.age \
-   /var/backups/pos/hourly/pos-20261130-080000.db.gz.age
+rm -f /home/ferrymorrisey/pos-backups/.tmp/pos-20261130-080000.db \
+      /home/ferrymorrisey/pos-backups/.tmp/pos-20261130-080000.db.gz
+mv /home/ferrymorrisey/pos-backups/.tmp/pos-20261130-080000.db.gz.age \
+   /home/ferrymorrisey/pos-backups/hourly/pos-20261130-080000.db.gz.age
 
 # Dekripsi saat verify/restore: identity file 0600 sementara dari password manager, path di env proses
 umask 077
@@ -312,8 +312,8 @@ Upload saja tidak cukup: ciphertext di cloud dibaca kembali dan dibandingkan has
 | Readback hash | `rclone cat <REMOTE>:<PATH>/pos-20261130-080000.db.gz.age \| sha256sum` | Menghitung hash ciphertext dari cloud tanpa menulis file plaintext. |
 | Bandingkan | hasil readback vs sidecar `.sha256` dan `ciphertextSha256` di manifest | Mendeteksi truncasi, korupsi, atau objek yang salah. |
 
-- `RCLONE_CONFIG` default: `/etc/pos/rclone.conf`.
-- Override: `BACKUP_RCLONE_CONFIG` (mis. `BACKUP_RCLONE_CONFIG=/etc/pos/rclone-staging.conf`).
+- Config rclone host ini: `/home/ferrymorrisey/.config/rclone/rclone.conf` (mode 600, di luar repo). Default bawaan kode berbeda — lihat `scripts/lib/backup-config.ts`; selalu set `BACKUP_RCLONE_CONFIG` secara eksplisit di cron/env.
+- Override: `BACKUP_RCLONE_CONFIG` (mis. `BACKUP_RCLONE_CONFIG=/home/ferrymorrisey/.config/rclone/rclone-staging.conf`).
 - Remote dikonfigurasi di file config tersebut, bukan di repo atau `.env`.
 - Kegagalan readback atau ketidaksesuaian hash = insiden; jangan menandai offsite sebagai sukses hanya karena `uploaded: true`.
 
@@ -340,13 +340,28 @@ Rekomendasi praktis budget < Rp 5 juta: **disk lokal/NAS kecil + 1 cloud object 
 
 - **Lokal + offsite terenkripsi**.
 - **Retensi lengkap**: 24 hourly + 14 daily + 8 weekly + 12 monthly.
-- Jadwal cron **disiapkan sebagai template** (08:00–20:00 WIB untuk hourly, `CRON_TZ=Asia/Jakarta`), **belum diaktifkan** sampai Owner review.
-- `npm run backup:healthcheck` tersedia sebagai script (exit 0/1), tetapi **belum ada notifikasi eksternal** dan belum dijadwalkan aktif.
+- **Jadwal AKTIF (5 Des 2026)** dipasang via **crontab user** (bukan `/etc/cron.d` — host tanpa sudo), memakai wrapper di luar repo. Jam operasional 08:00–20:00 WIB berjalan; jadwal di luar jam operasional menunggu keputusan Owner.
+- `npm run backup:healthcheck` dijadwalkan harian (exit 0/1) tetapi **belum ada notifikasi eksternal** — kegagalan tetap harus dicek manual.
+
+### Crontab yang SEDANG AKTIF (crontab user)
+
+```cron
+# Dipasang via `crontab` user (BUKAN /etc/cron.d — host tanpa sudo).
+# Wrapper: /home/ferrymorrisey/.local/bin/pos-backup-run.sh dan pos-backup-healthcheck.sh (di luar repo).
+0 8-20 * * * /home/ferrymorrisey/.local/bin/pos-backup-run.sh hourly
+30 20 * * * /home/ferrymorrisey/.local/bin/pos-backup-healthcheck.sh
+```
+
+Catatan:
+
+- `CRON_TZ=Asia/Jakarta` tercatat di template, tetapi **Ubuntu cron 3.0pl1 tidak memakai CRON_TZ untuk parsing**; jam sistem sudah Asia/Jakarta sehingga jadwal lokal sudah benar — **jangan konversi jam ke UTC**.
+- Hourly = 13 run/hari (08:00–20:00 WIB) → RPO maks 1 jam pada jam operasional; jeda 20:00–08:00 bisa ~12 jam karena **crontab malam belum dipasang (menunggu keputusan Owner)**.
+- `daily`/`weekly`/`monthly` **belum** ada di crontab aktif.
 
 ### Template cron (BELUM diaktifkan — menunggu Owner review)
 
 ```cron
-# TEMPLATE ONLY — jangan install ke crontab sebelum Owner review.
+# TEMPLATE ONLY — file di deploy/pos-backup.cron; jangan install ke crontab sebelum Owner review.
 CRON_TZ=Asia/Jakarta
 # Hourly saat jam operasi (08:00–20:00 WIB)
 0 8-20 * * * cd <PATH_REPO> && npm run backup:hourly
@@ -364,13 +379,13 @@ CRON_TZ=Asia/Jakarta
 0 8 * * * cd <PATH_REPO> && npm run backup:healthcheck
 ```
 
-> Template di atas bukan bukti job berjalan. Owner review untuk mengaktifkan cron, memastikan env/identity tersedia, dan menentukan penerima log sebelum baris dipasang. Jangan membuat automation/OpenCode scheduler sebagai pengganti job sistem.
+> Template di atas bukan bukti job berjalan — mekanisme yang aktif adalah crontab user + wrapper di atas, bukan file template. Owner review diperlukan sebelum baris daily/weekly/monthly/jadwal malam dipasang. Jangan membuat automation/OpenCode scheduler sebagai pengganti job sistem.
 
 ### Kebijakan retensi
 
 | Kelas | Simpan | Catatan |
 |---|---:|---|
-| Hourly | 24 snapshot | Menutup kebutuhan RPO ≤ 1 jam pada hari operasi (target, belum terukur). |
+| Hourly | 24 snapshot | Menutup kebutuhan RPO ≤ 1 jam pada hari operasi (terbukti oleh drill 5 Des 2026 pada jam operasional). |
 | Daily | 14 snapshot | Pemulihan hari sebelumnya/minggu terakhir. |
 | Weekly | 8 snapshot | Titik pulih bulanan menengah. |
 | Monthly | 12 snapshot | Arsip tahunan ringan. |
@@ -418,12 +433,12 @@ Jika gagal:
 
 ### Tujuan drill
 
-Membuktikan backup bisa dipulihkan dalam RTO ≤ 30 menit dan data penting dapat diverifikasi. Status saat ini: **target, perlu dibuktikan dengan drill terukur setelah cron diaktifkan**.
+Membuktikan backup bisa dipulihkan dalam RTO ≤ 30 menit dan data penting dapat diverifikasi. Status saat ini: **LULUS — drill terukur 5 Des 2026** (backup 1,11 s; restore 1,06 s; gabungan ~2,17 s ≤ 1800 s; laporan `/home/ferrymorrisey/pos-backups/drill-report.txt`). Wajib diulang berkala.
 
 ### Prosedur restore ke DB temporer
 
 1. **Pilih snapshot ciphertext**: gunakan `latest.db.gz.age` (symlink ke ciphertext) atau artefak `.db.gz.age` titik waktu yang diminta.
-2. **Ambil artefak**: salin ciphertext dari offsite/lokal ke `/var/backups/pos/restore-tmp/` (direktori restore temporer, bukan direktori backup final).
+2. **Ambil artefak**: salin ciphertext dari offsite/lokal ke `/home/ferrymorrisey/pos-backups/restore-tmp/` (direktori restore temporer, bukan direktori backup final).
 3. **Verifikasi checksum ciphertext** terhadap sidecar `.sha256` (`<hash>  <basename>`) dan `ciphertextSha256` di manifest.
 4. **Dekripsi** dengan `age -d -i "$BACKUP_AGE_IDENTITY_FILE"` (path file identity 0600 sementara dari password manager, sesuai runbook) ke file `.gz` temporer.
 5. **Verifikasi plaintext hasil dekripsi**: `gzip -t`, SHA-256 terhadap `plaintextSha256` di manifest.
@@ -432,7 +447,7 @@ Membuktikan backup bisa dipulihkan dalam RTO ≤ 30 menit dan data penting dapat
 ```bash
 # Urutan wajib: checksum ciphertext → age decrypt → sha256 plaintext → gzip -t/integrity → row count → smoke
 set -euo pipefail
-cd /var/backups/pos/restore-tmp
+cd /home/ferrymorrisey/pos-backups/restore-tmp
 ARCHIVE="pos-20261130-080000.db.gz.age"
 GZ="${ARCHIVE%.age}"
 DB="restore.db"
@@ -462,7 +477,7 @@ sqlite3 "$DB" "SELECT COUNT(*) FROM AuditLog;"
 8. **Cek kompatibilitas schema**. Jika perlu validasi Prisma di DB temporer, jalankan hanya di DB temporer:
 
 ```bash
-DATABASE_URL="file:/var/backups/pos/restore-tmp/restore.db" npx prisma db push --skip-generate
+DATABASE_URL="file:/home/ferrymorrisey/pos-backups/restore-tmp/restore.db" npx prisma db push --skip-generate
 ```
 
 > Catatan: ini hanya smoke/check kompatibilitas di DB temporer. Produksi normal seharusnya memakai jalur migrasi yang sudah di-baseline.
@@ -476,7 +491,7 @@ DATABASE_URL="file:/var/backups/pos/restore-tmp/restore.db" npx prisma db push -
 3. Backup dulu DB produksi saat ini sebagai ciphertext `previous/pre-restore-YYYYMMDD-HHMMSS.db.gz.age`: plaintext hanya di `.tmp`, dienkripsi dengan `age`, sidecar `.sha256` dibuat, lalu plaintext dihapus. Jangan menaruh `.db`/`.gz` di direktori backup final, cloud, flashdisk, atau target symlink.
 4. Letakkan DB hasil restore (dari dekripsi ciphertext) di lokasi temporer yang sama filesystem.
 5. `fsync` file.
-6. Swap atomik (`mv`) ke path produksi, mis. `/var/lib/pos/pos.db`.
+6. Swap atomik (`mv`) ke path produksi, mis. `/home/ferrymorrisey/pos-grosir/prisma/dev.db`.
 7. Pastikan permission `0600` dan owner benar.
 8. Start service.
 9. Verifikasi: login, transaksi baca, laporan, audit, health endpoint/aplikasi.
@@ -500,12 +515,12 @@ npm run backup:restore -- --promote --yes --service-stopped
 - **Bulanan**: restore ke DB temporer + integrity + row count + smoke baca.
 - **Setelah perubahan schema besar/migrasi**: drill tambahan sebelum dianggap aman.
 - **Setelah perubahan infrastruktur backup**: drill parsial (decrypt + integrity).
-- Catat durasi drill sebagai bukti RPO/RTO; sampai ada drill terukur setelah cron diaktifkan, keduanya tetap target.
+- Catat durasi drill sebagai bukti RPO/RTO; drill terakhir 5 Des 2026 LULUS (lihat §8). Ulangi berkala — angka lama bukan jaminan untuk data yang tumbuh.
 
 ### Target RTO drill
 
 - Waktu ukur dari "mulai restore" sampai "aplikasi bisa dipakai dan smoke check lulus".
-- Target: **≤ 30 menit** (belum terbukti). Jika lebih, catat bottleneck (download offsite, decrypt, verifikasi, restart service).
+- Target: **≤ 30 menit**. Terbukti pada drill 5 Des 2026 (gabungan ~2,17 s). Jika lebih, catat bottleneck (download offsite, decrypt, verifikasi, restart service).
 
 ## 9. Monitoring & Tanggung Jawab
 
@@ -513,7 +528,7 @@ npm run backup:restore -- --promote --yes --service-stopped
 
 | Aktivitas | Owner | Admin/Kasir | Catatan |
 |---|---|---|---|
-| Memastikan backup job aktif | Owner / operator teknis | - | Cron **masih template**; aktifkan setelah Owner review. |
+| Memastikan backup job aktif | Owner / operator teknis | - | Cron jam operasional **aktif via crontab user**; crontab di luar jam operasional masih menunggu Owner review. |
 | Menjalankan/meninjau `npm run backup:healthcheck` | Owner | - | Exit 0/1; **belum ada notifikasi eksternal**, jadi harus dicek manual. |
 | Menyimpan kunci di password manager | Owner | - | Lihat [BACKUP-KEY-RUNBOOK.md](./BACKUP-KEY-RUNBOOK.md); tidak dibagikan lewat chat biasa. |
 | Menjalankan restore drill | Owner / teknis | - | Admin/Kasir hanya uji fungsional jika diminta. |
@@ -562,7 +577,7 @@ Antrean offline PWA berada di **IndexedDB perangkat/browser kasir**, bukan di se
 
 ## 11. Roadmap Implementasi
 
-Perilaku di dokumen ini terimplementasi; menunggu approval operasional (cron/notifikasi/kunci/drill). Jangan menganggap kontrak ini sudah berjalan di produksi sebelum approval dan drill terukur.
+Perilaku di dokumen ini terimplementasi. Status operasional per **5 Des 2026**: cron jam operasional **aktif via crontab user**, kunci **sudah dites**, offsite **aktif dengan readback identik**, dan drill RPO/RTO **LULUS terukur**. Yang belum: notifikasi eksternal (ditunda Owner), crontab di luar jam operasional (menunggu Owner), serta `APP_ORIGIN`/`ALLOWED_ORIGINS` masih kosong. Jangan menganggap seluruh kontrak berjalan di produksi sebelum sisa itu diselesaikan.
 
 ### Script yang terimplementasi
 
@@ -574,7 +589,7 @@ Perilaku di dokumen ini terimplementasi; menunggu approval operasional (cron/not
 | `scripts/prune.ts` | Retensi 24/14/8/12 dengan aturan "jangan hapus sukses terbaru" | Hanya bila `lastSuccessAt` < 25 jam (override `BACKUP_MAX_STATUS_AGE_HOURS`). |
 | `scripts/healthcheck.ts` | `npm run backup:healthcheck`, exit 0/1 | Cek kesegaran, integritas, offsite, symlink, sidecar, absence plaintext; belum ada notifikasi eksternal. |
 
-### Package scripts — terimplementasi; menunggu approval operasional (cron/notifikasi/kunci/drill)
+### Package scripts — terimplementasi; cron & drill aktif (5 Des 2026), sisa: notifikasi & allowlist origin
 
 ```json
 {
@@ -597,8 +612,8 @@ Script `npm run backup:check` (`--dry-run --local-only`) tetap merupakan dry-run
 
 | Variabel | Default | Fungsi |
 |---|---|---|
-| `RCLONE_CONFIG` | `/etc/pos/rclone.conf` | Config remote `rclone` untuk offsite. |
-| `BACKUP_RCLONE_CONFIG` | — | Override path config `rclone` (mis. environment staging). |
+| `RCLONE_CONFIG` | default bawaan kode (lihat `scripts/lib/backup-config.ts`) | Config remote `rclone` untuk offsite. Host ini memakai `/home/ferrymorrisey/.config/rclone/rclone.conf` via `BACKUP_RCLONE_CONFIG`. |
+| `BACKUP_RCLONE_CONFIG` | — | Override path config `rclone` (mis. environment staging). **Selalu diset eksplisit di cron/env host ini.** |
 | `BACKUP_MAX_STATUS_AGE_HOURS` | `25` | Usia maksimal `lastSuccessAt` sebelum healthcheck gagal dan prune dilarang. |
 | `BACKUP_AGE_IDENTITY_FILE` | — | Path file identity `age` berizin `0600` yang ditulis sementara dari password manager (bukan literal key); dipakai `verify`/`restore`, atau gunakan flag `--identity`. Lihat [BACKUP-KEY-RUNBOOK.md](./BACKUP-KEY-RUNBOOK.md). |
 
@@ -607,7 +622,7 @@ Script `npm run backup:check` (`--dry-run --local-only`) tetap merupakan dry-run
 - `sqlite3` CLI tersedia di host produksi.
 - `age` atau GPG untuk enkripsi.
 - Tool upload offsite sesuai target (mis. `rclone`, AWS CLI kompatibel R2/B2) — pilih satu, jangan menambah dependency aplikasi Node yang tidak perlu.
-- Cron/systemd timer di host Linux — **template saja, belum diaktifkan**.
+- Cron di host Linux — **AKTIF via crontab user** (bukan `/etc/cron.d`, host tanpa sudo): `0 8-20 * * * /home/ferrymorrisey/.local/bin/pos-backup-run.sh hourly` dan `30 20 * * * /home/ferrymorrisey/.local/bin/pos-backup-healthcheck.sh`. Template `deploy/pos-backup.cron` **bukan** mekanisme yang berjalan.
 
 ### Guardrails implementasi
 
@@ -658,4 +673,4 @@ Script `npm run backup:check` (`--dry-run --local-only`) tetap merupakan dry-run
 
 ### Setelah pengaktifan cron (Owner review)
 
-- [ ] Ukur durasi drill sebagai bukti RPO ≤ 1 jam / RTO ≤ 30 menit; sebelum itu keduanya tetap target belum terbukti.
+- [x] Ukur durasi drill sebagai bukti RPO ≤ 1 jam / RTO ≤ 30 menit — **LULUS terukur 5 Des 2026**: backup 1,11 s; restore 1,06 s; gabungan ~2,17 s ≤ 1800 s (laporan `/home/ferrymorrisey/pos-backups/drill-report.txt`, di luar repo). Ulangi berkala.

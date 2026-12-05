@@ -1,7 +1,7 @@
 # Runbook Kunci Backup (`age`) — POS Grosir
 
 > Dokumen operasional untuk pemegang kunci. Melengkapi [BACKUP-PLAN.md](./BACKUP-PLAN.md).  
-> Status: prosedur disetujui dalam paket "default aman" 30 Nov 2026; terimplementasi; menunggu approval operasional (cron/notifikasi/kunci/drill). **Bukan bukti produksi siap.**  
+> Status: prosedur disetujui dalam paket "default aman" 30 Nov 2026; terimplementasi. Per **5 Des 2026**: cron jam operasional aktif (crontab user), offsite aktif, kunci sudah dites, drill RPO/RTO LULUS. Masih menunggu Owner: notifikasi eksternal, crontab di luar jam operasional. **Bukan bukti produksi siap.**
 > Zona waktu operasi: `Asia/Jakarta`.
 
 ## 1. Prinsip penyimpanan identity
@@ -14,7 +14,7 @@
   - direktori backup (`hourly/`, `daily/`, `weekly/`, `monthly/`, `previous/`, `.tmp/`);
   - bucket/cloud, flashdisk, log, atau chat;
   - symlink `latest.db.gz.age` / `previous.db.gz.age` maupun targetnya.
-- Remote `rclone` dibaca dari `RCLONE_CONFIG` (default `/etc/pos/rclone.conf`) atau override `BACKUP_RCLONE_CONFIG`; itu adalah konfigurasi **akses**, bukan identity dekripsi.
+- Remote `rclone` dibaca dari `RCLONE_CONFIG` (host ini: `/home/ferrymorrisey/.config/rclone/rclone.conf`, mode 600, di luar repo) atau override `BACKUP_RCLONE_CONFIG`; itu adalah konfigurasi **akses**, bukan identity dekripsi.
 - Proses backup hanya membutuhkan **recipient** (`age1...`) untuk enkripsi. Proses restore/dekripsi membutuhkan **path file identity** dari secret store lewat `BACKUP_AGE_IDENTITY_FILE` (atau flag `--identity` pada `scripts/restore.ts` / `scripts/verify-backup.ts`).
 - Jangan menempelkan literal kunci ke perintah atau variabel env; yang dicatat di shell history cukup path file sementara.
 
@@ -47,7 +47,7 @@ age -d -i "$BACKUP_AGE_IDENTITY_FILE" -o <PATH_RESTORE_TMP>/restore.db.gz \
 Gunakan hanya saat restore/drill. Prinsip: **plaintext tidak pernah ditaruh di direktori backup final, cloud, flashdisk, maupun target symlink.**
 
 1. Pastikan insiden/service state dicatat. Untuk promosi produksi, ikuti §8 `BACKUP-PLAN.md` (`--promote` wajib `--yes` **dan** `--service-stopped`).
-2. Siapkan direktori **temporer** di luar direktori backup final, mis. `/var/backups/pos/restore-tmp/` atau `/tmp/pos-restore-<id>/`, dengan `umask 077`.
+2. Siapkan direktori **temporer** di luar direktori backup final, mis. `/home/ferrymorrisey/pos-backups/restore-tmp/` atau `/tmp/pos-restore-<id>/`, dengan `umask 077`.
 3. Ambil ciphertext yang akan dipulihkan: `latest.db.gz.age`, artefak `pos-YYYYMMDD-HHMMSS.db.gz.age`, atau `previous/pre-restore-*.db.gz.age` untuk rollback. Semuanya ciphertext.
 4. Verifikasi sidecar `.sha256` (format `<hash>  <basename>`) dan `ciphertextSha256` di manifest sebelum dekripsi.
 5. Ambil identity dari password manager ke file sementara berizin `0600`, lalu set `BACKUP_AGE_IDENTITY_FILE=<path file>`; jangan menulis kunci ke repo atau `.env`, dan hapus file setelah selesai.
@@ -56,8 +56,8 @@ Gunakan hanya saat restore/drill. Prinsip: **plaintext tidak pernah ditaruh di d
 ```bash
 set -euo pipefail
 umask 077
-mkdir -p /var/backups/pos/restore-tmp
-cd /var/backups/pos/restore-tmp
+mkdir -p /home/ferrymorrisey/pos-backups/restore-tmp
+cd /home/ferrymorrisey/pos-backups/restore-tmp
 ARCHIVE="pos-YYYYMMDD-HHMMSS.db.gz.age"
 export BACKUP_AGE_IDENTITY_FILE=/secure/path/age.key   # path file 0600, ditulis sementara dari password manager Bitwarden milik Ferry Morrissey
 <perintah-pengambilan-dari-password-manager> > "$BACKUP_AGE_IDENTITY_FILE"
@@ -114,8 +114,8 @@ age-keygen -o /secure/path/backup-new.key   # ganti path aman di luar repo
 | Nama/identitas pemegang cadangan | **Terisi — Ferry Morrissey (5 Des 2026)** | Disetujui Owner; jangan mengarang nama lain. |
 | Lokasi offline salinan cadangan | **Terisi — flashdisk fisik milik Ferry Morrissey (5 Des 2026)** | Dicabut/di luar mesin server saat tidak dipakai; jangan mengarang lokasi lain. |
 | Nama entry password manager utama | **Terisi — Bitwarden milik Ferry Morrissey (5 Des 2026)** | Entry milik Ferry Morrissey; isi/private key tidak boleh dicatat di dokumen/repo. |
-| Path file identity sementara | **Menunggu Owner** | Contoh `/secure/path/age.key` untuk `BACKUP_AGE_IDENTITY_FILE`; wajib di luar repo/direktori backup, izin `0600`, ditulis sementara dari password manager lalu dihapus. |
+| Path file identity sementara | **Terisi & sudah dites** — prosedur file 0600 sementara dipakai saat `verify`/`restore`/drill | Contoh `/secure/path/age.key` untuk `BACKUP_AGE_IDENTITY_FILE`; wajib di luar repo/direktori backup, izin `0600`, ditulis sementara dari password manager lalu dihapus. Jangan catat kunci di dokumen. |
 | Recipient aktif saat ini | **Terisi — `age1qyms6vtfh8vzd2ffpk73asrkep5vyfz6tp3mekjly6z6n5k8k93s0ca309` (5 Des 2026)** | Public key, aman di repo; private key tidak pernah dicatat. |
-| Pengaktifan cron backup & healthcheck | **Menunggu Owner review** | Template ada di `BACKUP-PLAN.md` §7; belum diaktifkan. Belum ada notifikasi eksternal. |
+| Pengaktifan cron backup & healthcheck | **Terpasang via crontab user (5 Des 2026)**: `0 8-20 * * *` backup hourly + `30 20 * * *` healthcheck (wrapper di `/home/ferrymorrisey/.local/bin/`) | Jam operasional berjalan; crontab di luar jam operasional (malam) masih menunggu keputusan Owner. Belum ada notifikasi eksternal. Template `deploy/pos-backup.cron` bukan mekanisme aktif. |
 
-> Dokumen ini tidak menyatakan kunci tertentu sudah dibuat, sudah dirotasi, atau sudah diuji. Identitas pemegang, lokasi salinan, entry password manager, dan recipient sudah dicatat sebagai data Owner pada 5 Des 2026; path file identity sementara dan pengaktifan cron masih menunggu keputusan/review Owner.
+> Dokumen ini tidak menyatakan kunci tertentu sudah dibuat atau sudah dirotasi. Identitas pemegang, lokasi salinan, entry password manager, dan recipient sudah dicatat sebagai data Owner pada 5 Des 2026; uji akses kunci (Bitwarden + flashdisk) sudah dites; cron jam operasional sudah terpasang via crontab user. Crontab di luar jam operasional dan notifikasi eksternal masih menunggu keputusan Owner.

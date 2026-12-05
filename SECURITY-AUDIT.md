@@ -123,9 +123,9 @@ Bagian ini adalah catatan tindak lanjut, bukan revisi temuan. Daftar **9 temuan 
 
 ## Remediasi Backup (Disetujui 30 Nov 2026)
 
-Bagian ini mencatat paket **"default aman"** yang disetujui Owner untuk jalur backup. Ini adalah **tindak lanjut**, bukan revisi temuan di bagian 1–3 dan bukan perluasan daftar 9 temuan audit asli. Implementasi sudah final dan diverifikasi ulang oleh security pada **30 Nov 2026**: **Code-ready: YES** untuk BAK-01–BAK-09. **Production-ready: NO** — BAK-10 masih bergantung pada approval operasional, bukan defect kode. Dokumentasi target ada di [docs/BACKUP-PLAN.md](./docs/BACKUP-PLAN.md) dan [docs/BACKUP-KEY-RUNBOOK.md](./docs/BACKUP-KEY-RUNBOOK.md).
+Bagian ini mencatat paket **"default aman"** yang disetujui Owner untuk jalur backup. Ini adalah **tindak lanjut**, bukan revisi temuan di bagian 1–3 dan bukan perluasan daftar 9 temuan audit asli. Implementasi sudah final dan diverifikasi ulang oleh security pada **30 Nov 2026**: **Code-ready: YES** untuk BAK-01–BAK-09. **Production-ready: NO** — BAK-10 **sebagian** per 5 Des 2026: cron terpasang, drill RPO/RTO LULUS, offsite aktif, dan field `[isi Owner]` sudah terisi; sisa notifikasi eksternal serta allowlist origin. BAK-10 tetap bukan defect kode. Dokumentasi target ada di [docs/BACKUP-PLAN.md](./docs/BACKUP-PLAN.md) dan [docs/BACKUP-KEY-RUNBOOK.md](./docs/BACKUP-KEY-RUNBOOK.md).
 
-**Status:** BAK-01–BAK-09 **Tertutup — diverifikasi security 30 Nov 2026**; BAK-10 **BLOCKED (approval operasional)**. Verifikasi ini meninjau kode final dan perilaku kontrak; tidak menjalankan build produksi, cron, prune, promote, maupun drill produksi.
+**Status:** BAK-01–BAK-09 **Tertutup — diverifikasi security 30 Nov 2026**; BAK-10 **SEBAGIAN (drill LULUS; notifikasi & allowlist belum)**. Verifikasi awal 30 Nov 2026 meninjau kode final dan perilaku kontrak; verifikasi itu tidak menjalankan build produksi, cron, prune, promote, maupun drill produksi — sejak itu cron terpasang dan drill RPO/RTO LULUS pada 5 Des 2026.
 
 **Catatan angka test:** angka `132 test` pada bagian riwayat [Status Remediasi (30 Nov 2026)](#status-remediasi-30-nov-2026) adalah baseline historis saat verifikasi P0/REV dan sengaja dipertahankan apa adanya. Status terkini: **203/203 test (20 file), stabil 2 run berturut pada 30 Nov 2026**, termasuk cakupan backup dan remediasi P1.
 
@@ -140,18 +140,18 @@ Bagian ini mencatat paket **"default aman"** yang disetujui Owner untuk jalur ba
 | **BAK-07** | Prune berjalan pada status basi | Prune hanya bila `lastSuccessAt` < 25 jam; override `BACKUP_MAX_STATUS_AGE_HOURS`. Jangan prune bila ambang terlampaui. | Guard menolak prune bila `lastSuccessAt` ≥ 25 jam (override `BACKUP_MAX_STATUS_AGE_HOURS`); status basi tidak diproses. | **Tertutup — diverifikasi security 30 Nov 2026** |
 | **BAK-08** | Tidak ada pemeriksaan kesehatan otomatis yang jelas | Script baru `npm run backup:healthcheck` (exit 0/1): cek kesegaran, integritas, offsite, symlink, sidecar, dan absence plaintext. **Belum ada notifikasi eksternal.** | Healthcheck exit 0/1 mencakup kesegaran, integritas, readback offsite, symlink, sidecar, dan `plaintext_final=0`. Notifikasi eksternal belum ada (lihat BAK-10). | **Tertutup — diverifikasi security 30 Nov 2026** |
 | **BAK-09** | Manajemen identity `age` belum terkonsolidasi | Identity hanya dari env proses/password manager, tidak dari repo atau `.env`; salinan utama + 1 cadangan Owner dengan nama/lokasi `[isi Owner]` menunggu approval; emergency decrypt, rotasi, dan uji akses bulanan documented di runbook. | Identity hanya path env/password manager, file `0600` sementara (bukan literal kunci); emergency decrypt, rotasi, dan uji akses bulanan tersedia di runbook. Field `[isi Owner]`/path/kredensial menyusul di BAK-10. | **Tertutup — diverifikasi security 30 Nov 2026** |
-| **BAK-10** | Target pemulihan belum terbukti dan jadwal belum berjalan | Cron 08:00–20:00 WIB dengan `CRON_TZ=Asia/Jakarta` **disiapkan sebagai template, belum diaktifkan** sampai Owner review. RPO ≤ 1 jam / RTO ≤ 30 menit tetap target, **perlu dibuktikan dengan drill terukur setelah cron aktif**. | Cron masih template; notifikasi eksternal belum ada; `[isi Owner]`/kunci/credential belum diisi; RPO ≤ 1 jam dan RTO ≤ 30 menit belum terukur dengan drill. Ini bukan defect kode. | **BLOCKED (approval operasional)** |
+| **BAK-10** | Jadwal backup, bukti pemulihan, dan dependensi operasional tersisa | Cron hourly 08:00–20:00 WIB (`CRON_TZ=Asia/Jakarta`) berjalan dan RPO ≤ 1 jam / RTO ≤ 30 menit dibuktikan dengan drill terukur; offsite di-readback (bukan sekadar upload); field `[isi Owner]` terisi. Sisa kontrak: notifikasi eksternal dan allowlist origin aktif di produksi. | **Cron TERPASANG via crontab user** (bukan `/etc/cron.d`, host tanpa sudo): `0 8-20 * * *` backup hourly + `30 20 * * *` healthcheck lewat wrapper `/home/ferrymorrisey/.local/bin/` (template `deploy/pos-backup.cron` bukan mekanisme aktif). **Drill RPO/RTO LULUS terukur 5 Des 2026**: backup 1,11 s; restore 1,06 s; gabungan ~2,17 s ≤ 1800 s (laporan `/home/ferrymorrisey/pos-backups/drill-report.txt`; ciphertext 28086 byte). **Offsite Google Drive AKTIF** dengan readback hash identik (healthcheck sha256; kecocokan md5 juga pernah diverifikasi manual) dan healthcheck `PASS … offsite_readback=ok plaintext_final=0`. Flashdisk terpasang & terverifikasi di `/media/ferrymorrisey/786B-E7BB/pos`. **`[isi Owner]` terisi** (Ferry Morrissey / Bitwarden / flashdisk fisik, 5 Des 2026). **Sisa:** notifikasi eksternal (ditunda Owner); crontab di luar jam operasional 20:00–08:00 (menunggu Owner, jeda bisa ~12 jam); `APP_ORIGIN`/`ALLOWED_ORIGINS` kosong. Ini bukan defect kode. | **SEBAGIAN (drill LULUS; notifikasi & allowlist belum)** |
 
 BAK-10 adalah blocker operasional, bukan defect kode; ETA dan pemenuhannya bergantung pada Owner. Status BAK-01–BAK-09 tidak bergantung pada penyelesaian BAK-10.
 
-### Yang masih BLOCKED / di luar cakupan verifikasi kode
+### Yang masih terbuka / di luar cakupan verifikasi kode
 
 - Eksekusi build produksi, cron, prune, dan promote tidak dijalankan dalam verifikasi ini; tidak ada klaim produksi siap.
-- Bukti drill terukur untuk RPO/RTO belum ada; RPO ≤ 1 jam dan RTO ≤ 30 menit tetap target.
-- Pengaktifan cron dan penghubungan notifikasi eksternal menunggu Owner (BAK-10).
-- Isi aktual field `[isi Owner]`, path identity, recipient/kunci, dan credential offsite belum lengkap; bukti uji akses kunci cadangan belum ada.
+- Drill RPO/RTO **LULUS terukur** pada 5 Des 2026: backup 1,11 s; restore 1,06 s; gabungan ~2,17 s ≤ 1800 s (laporan `/home/ferrymorrisey/pos-backups/drill-report.txt`); RPO ≤ 1 jam dan RTO ≤ 30 menit tetap target. Sisa: drill bulanan berikutnya belum dijadwalkan.
+- Penghubungan notifikasi eksternal menunggu Owner (BAK-10).
+- Field `[isi Owner]` sudah terisi (Ferry Morrissey / Bitwarden / flashdisk fisik, 5 Des 2026) dan credential offsite sudah ada (rclone config user; offsite Google Drive aktif). Sisa: bukti uji akses/rotasi kunci cadangan bulanan belum ada; `APP_ORIGIN`/`ALLOWED_ORIGINS` kosong.
 
-Status BAK-10 baru boleh berubah setelah Owner menyelesaikan approval operasional dan drill terukur tersedia. Verifikasi kode BAK-01–BAK-09 tidak bergantung pada item-item tersebut.
+Drill RPO/RTO sudah **LULUS** pada 5 Des 2026; sisa penutupan BAK-10 = notifikasi eksternal + allowlist origin (`APP_ORIGIN`/`ALLOWED_ORIGINS`), yang menunggu Owner. Verifikasi kode BAK-01–BAK-09 tidak bergantung pada item-item tersebut.
 
 ---
 
@@ -180,5 +180,5 @@ npm test: 203/203 test (20 file), stabil 2 run berturut pada 30 Nov 2026; `npx t
 
 ### Status produksi
 
-Review final P1 **PASS** dan **Code-ready: YES**, tetapi **Production-ready: NO**. Yang masih memblokir bukan kode: env produksi (termasuk `AUDIT_SECRET` dan allowlist origin), cron backup yang masih berupa template dan belum dipasang, belum adanya notifikasi eksternal, kunci/credential serta field `[isi Owner]` yang belum lengkap, mount flashdisk yang belum diverifikasi, dan drill RPO/RTO terukur yang belum tersedia. BAK-10 tetap **BLOCKED (approval operasional)**.
+Review final P1 **PASS** dan **Code-ready: YES**, tetapi **Production-ready: NO**. Yang masih memblokir bukan kode: `APP_ORIGIN`/`ALLOWED_ORIGINS` yang masih kosong; notifikasi eksternal belum terhubung (ditunda Owner); crontab untuk jam di luar operasional 20:00–08:00 belum ada (menunggu Owner, jeda bisa ~12 jam); serta `client_id` rclone shared yang akan pensiun pada 2026. Status BAK-10: **SEBAGIAN (drill LULUS; notifikasi & allowlist belum)**.
 
