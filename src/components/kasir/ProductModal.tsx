@@ -8,7 +8,6 @@ import { Input } from "@/components/ui/Input";
 import { formatNumber, formatRupiah } from "@/components/ui/format";
 import { apiGet, errorMessage, query as buildQuery } from "@/lib/api/client";
 import { cacheSearchResults, idbGetAll } from "@/hooks/idb";
-import type { Role } from "@/lib/permissions";
 import type { ProductDto } from "@/types/api";
 
 interface ListData<T> {
@@ -39,7 +38,6 @@ export interface ProductModalProps {
   open: boolean;
   initialQuery: string;
   online: boolean;
-  role: Role | null;
   onClose: () => void;
   onAdd: (product: ProductDto) => void;
 }
@@ -48,7 +46,6 @@ export function ProductModal({
   open,
   initialQuery,
   online,
-  role,
   onClose,
   onAdd,
 }: ProductModalProps) {
@@ -97,7 +94,7 @@ export function ProductModal({
           if (!cancelled) {
             setProducts(data.items.filter(isProduct));
             setFromCache(false);
-            if (role) await cacheSearchResults(data.items, role).catch(() => undefined);
+            await cacheSearchResults(data.items).catch(() => undefined);
           }
         } catch (cause) {
           const cached = await idbGetAll<ProductDto>("products").catch(() => [] as ProductDto[]);
@@ -116,7 +113,7 @@ export function ProductModal({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, search, online, role]);
+  }, [open, search, online]);
 
   const visible = useMemo(() => products.slice(0, 60), [products]);
 

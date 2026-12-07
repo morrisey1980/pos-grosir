@@ -10,6 +10,7 @@ const USERNAME: Record<Role, string> = {
   OWNER: "owner",
   ADMIN: "admin",
   KASIR: "kasir1",
+  MASTER: "master",
 };
 
 /** Sesi sungguhan (baris Session + cookie bertanda tangan), bukan mock. */

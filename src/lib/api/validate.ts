@@ -70,7 +70,7 @@ export const isoDate = z.string().datetime({ offset: true }).or(
   z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "format tanggal YYYY-MM-DD")
 );
 
-export const roleSchema = z.enum(["OWNER", "ADMIN", "KASIR"]);
+export const roleSchema = z.enum(["OWNER", "ADMIN", "KASIR", "MASTER"]);
 export const paymentTypeSchema = z.enum(["TUNAI", "TEMPO"]);
 export const paymentMethodSchema = z.enum(["TUNAI", "TRANSFER", "QRIS", "LAIN"]);
 
@@ -308,6 +308,25 @@ export const settingsPatchSchema = z.object({
     )
     .min(1),
 });
+
+// ---------------------------------------------------------------------------
+// MAINTENANCE
+// ---------------------------------------------------------------------------
+export const maintenanceToggleSchema = z
+  .object({
+    active: z.boolean(),
+    reason: z.string().trim().min(1).max(300).optional(),
+    detail: z.string().max(2000).optional(),
+  })
+  .superRefine((val, ctx) => {
+    if (val.active && (!val.reason || val.reason.trim().length === 0)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["reason"],
+        message: "Alasan wajib diisi saat mengaktifkan maintenance",
+      });
+    }
+  });
 
 // ---------------------------------------------------------------------------
 // SYNC (§5.4)

@@ -524,7 +524,7 @@ export async function syncMaster(since: string | undefined, session: SessionUser
     : {};
 
   const [productRows, customerRows, units] = await Promise.all([
-    session.role === "OWNER"
+    has(session.role, "cost.view")
       ? db.product.findMany({
           where: productWhere,
           select: productSelect("OWNER"),

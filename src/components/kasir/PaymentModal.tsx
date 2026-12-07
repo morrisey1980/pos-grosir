@@ -8,7 +8,6 @@ import { Input } from "@/components/ui/Input";
 import { formatNumber, formatRupiah } from "@/components/ui/format";
 import { apiGet, errorMessage, query as buildQuery } from "@/lib/api/client";
 import { cacheMaster, idbGetAll } from "@/hooks/idb";
-import type { Role } from "@/lib/permissions";
 import type { CustomerDto } from "@/types/api";
 import type { PaymentMethod, PaymentType } from "./PaymentPanel";
 import { creditAvailableOf } from "./PaymentPanel";
@@ -65,7 +64,6 @@ export interface PaymentModalProps {
   open: boolean;
   total: number;
   online: boolean;
-  role: Role | null;
   /** Pelanggan yang sudah dipilih di keranjang; dipakai untuk semua metode bayar. */
   customer?: CustomerDto | null;
   onClose: () => void;
@@ -77,7 +75,6 @@ export function PaymentModal({
   open,
   total,
   online,
-  role,
   customer,
   onClose,
   onCustomerChange,
@@ -147,7 +144,7 @@ export function PaymentModal({
           if (!isListData<CustomerDto>(data)) throw new Error("Format data pelanggan tidak dikenali");
           if (!cancelled) {
             setCustomers(data.items);
-            await cacheMaster({ customers: data.items }, role ?? "KASIR").catch(() => undefined);
+            await cacheMaster({ customers: data.items }).catch(() => undefined);
           }
         } catch {
           const cached = await idbGetAll<CustomerDto>("customers").catch(() => [] as CustomerDto[]);
@@ -162,7 +159,7 @@ export function PaymentModal({
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, method, customerQuery, online, role]);
+  }, [open, method, customerQuery, online]);
 
   const change = Math.max(0, cashReceived - total);
   const tempoDebt = Math.max(0, total - dp);

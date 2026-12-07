@@ -2,6 +2,44 @@
 
 Semua perubahan tercatat dalam format [Keep a Changelog](https://keepachangelog.com/id/1.1.0/). Versi memakai [Semantic Versioning](https://semver.org/lang/id/).
 
+## [Unreleased] - 2026-12-06
+
+Penambahan role teknis MASTER dan mode pemeliharaan manual, plus perbaikan navigasi halaman.
+
+### Added
+
+- Role **MASTER**: akun teknis dengan seluruh izin OWNER kecuali `cost.view` dan `report.profit`. Memegang `maintenance.manage`, `audit.view`, `user.manage`, `settings.manage`. Hanya MASTER yang dapat membuat/mempromosikan MASTER; MASTER tidak bisa menurunkan/menonaktifkan dirinya dan MASTER terakhir dilindungi.
+- Skrip `scripts/create-master.ts` (env `MASTER_USERNAME`, `MASTER_PASSWORD` min 12 karakter; tanpa kata sandi default di repo).
+- **Mode pemeliharaan manual** via tabel `SystemState` (singleton, additive) dan endpoint:
+  - `GET /api/maintenance` — semua sesi; non-MASTER hanya `{active}`, MASTER menerima `{active, reason, detail, startedAt, startedBy}`.
+  - `PATCH /api/maintenance` — izin `maintenance.manage`; `reason` wajib saat mengaktifkan.
+  - `GET /api/health` — publik, `{ok, status, maintenance}`.
+- Halaman `/maintenance`, layar peringatan generik, banner, dan kartu kontrol di pengaturan.
+- Deploy demo subpath `/demo-vibeumkm-grosir` (basePath/assetPrefix, manifest dinamis, service worker v4, `output: standalone`, `Dockerfile` + `docker-compose.demo.yml` + nginx).
+
+### Changed
+
+- Saat pemeliharaan aktif, endpoint non-allowlist mengembalikan **503 `MAINTENANCE_MODE`** dengan pesan generik untuk non-MASTER; MASTER tetap bekerja dan melihat detail. Allowlist: `/api/auth/me`, `/api/auth/logout`, `/api/maintenance`, `/api/health`.
+- Halaman kasir kini **identik antar role** (tanpa conditional permission di UI); server tetap menegakkan `sale.create`.
+- Cache IndexedDB naik ke versi 2 dan **tidak pernah** menyimpan `costPrice`/`lastCostPrice`/`unitCost`/`profit`/`margin` untuk role mana pun; cache lama dibersihkan saat upgrade.
+- Pengecekan data modal dipindah ke permission `cost.view` (bukan cek role langsung).
+
+### Fixed
+
+- Menu sidebar (Produk, Pelanggan, Supplier, Stok, Piutang, Penjualan, Pengguna, Pengaturan) yang sebelumnya 404 akibat folder route berbahasa Inggris; folder di-rename ke path Indonesia dan `/laporan` diarahkan ke `/laporan/penjualan`.
+- Perbaikan halaman stok agar sesuai bentuk respons `apiGet` (`body.data`) dan field report/movement setelah rename rute ke `/stok`.
+
+### Security
+
+- Pesan error internal asli hanya ditampilkan ke MASTER; role lain menerima pesan generik.
+- Detail audit `MAINTENANCE_*` diredaksi untuk pembaca non-MASTER.
+- Body 503 pemeliharaan tidak pernah memuat alasan/detail/stack.
+- Validasi parameter `next` di halaman login menolak open redirect (termasuk setelah strip basePath: `//host`, backslash, karakter kontrol, skema absolut).
+- Boundary `stripBasePath` diperbaiki di middleware dan guard (`/base` vs `/baseX`) agar klasifikasi rute publik/maintenance tidak salah.
+- Audit fail-fast di produksi bila `AUDIT_SECRET` kosong (kegagalan seal tidak lagi ditelan untuk event keamanan).
+- Service worker menghapus `PAGE_CACHE` saat logout/sesi berakhir dan tidak lagi mem-precache `/kasir`, mengurangi risiko data sesi lama terbaca di perangkat bersama.
+- Test suite diperluas: total **239 test (24 file)** mencakup matriks RBAC MASTER, layanan pemeliharaan, guard 503/allowlist, dan anti-leak data modal untuk MASTER.
+
 ## [0.1.0] - 2026-11-29
 
 Rilis MVP pertama. Fokus: alur grosir dasar dari transaksi sampai stok dan piutang, dengan dukungan kasir offline dan pembatasan hak akses per role.

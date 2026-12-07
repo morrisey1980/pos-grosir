@@ -4,6 +4,7 @@
 // - error dilempar sebagai ApiClientError agar halaman bisa tampilkan inline/toast.
 
 import type { ApiEnvelope, ApiErrorBody } from "@/types/api";
+import { withBasePath } from "@/lib/basePath";
 
 export class ApiClientError extends Error {
   readonly code: string;
@@ -37,14 +38,14 @@ export interface ApiOptions extends RequestInit {
 function redirectToLogin(): void {
   if (typeof window === "undefined") return;
   const next = window.location.pathname + window.location.search;
-  window.location.assign(`/login?next=${encodeURIComponent(next)}`);
+  window.location.assign(`${withBasePath("/login")}?next=${encodeURIComponent(next)}`);
 }
 
 export async function apiFetch<T>(path: string, options: ApiOptions = {}): Promise<T> {
   const { skipAuthRedirect = false, quiet = false, headers, ...init } = options;
   let response: Response;
   try {
-    response = await fetch(path, {
+    response = await fetch(withBasePath(path), {
       ...init,
       credentials: "same-origin",
       headers: {
@@ -67,6 +68,18 @@ export async function apiFetch<T>(path: string, options: ApiOptions = {}): Promi
       response.status
     );
     throw new NetworkError("Respons server tidak valid");
+  }
+
+  // Maintenance bukan logout: beri sinyal ke SessionProvider, JANGAN redirect
+  // ke /login. Error tetap dilempar agar pemanggil bisa berhenti dengan rapi.
+  if (
+    response.status === 503 &&
+    body &&
+    !body.ok &&
+    body.error?.code === "MAINTENANCE_MODE" &&
+    typeof window !== "undefined"
+  ) {
+    window.dispatchEvent(new Event("pos:maintenance"));
   }
 
   if (response.status === 401 && !skipAuthRedirect) redirectToLogin();

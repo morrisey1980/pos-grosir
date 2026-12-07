@@ -40,7 +40,7 @@ Gagal:
 }
 ```
 
-Daftar `code` yang dikenal mengikuti kontrak tunggal di [ARCHITECTURE.md](./ARCHITECTURE.md) §3.12 dan `src/lib/api/errors.ts`, antara lain `VALIDATION_ERROR`, `UNAUTHENTICATED`, `INVALID_CREDENTIALS`, `SESSION_EXPIRED`, `PERMISSION_DENIED`, `SCOPE_DENIED`, `NOT_FOUND`, `SKU_TAKEN`, `BARCODE_TAKEN`, `USERNAME_TAKEN`, `MOQ_VIOLATION`, `STOCK_INSUFFICIENT`, `CREDIT_LIMIT_EXCEEDED`, `PAYMENT_EXCEEDS_REMAINING`, `PAYMENT_INSUFFICIENT`, `SALE_NOT_TEMPO`, `ALREADY_EXISTS`, `ALREADY_VOIDED`, `PRICE_RECOMPUTED`, `SYNC_BATCH_INVALID`, dan `INTERNAL`. Perlu diperhatikan: kode yang terdefinisi adalah `UNAUTHENTICATED` (bukan `UNAUTHORIZED`) dan `STOCK_INSUFFICIENT` (bukan `OUT_OF_STOCK`).
+Daftar `code` yang dikenal mengikuti kontrak tunggal di [ARCHITECTURE.md](./ARCHITECTURE.md) §3.12 dan `src/lib/api/errors.ts`, antara lain `VALIDATION_ERROR`, `UNAUTHENTICATED`, `INVALID_CREDENTIALS`, `SESSION_EXPIRED`, `PERMISSION_DENIED`, `SCOPE_DENIED`, `NOT_FOUND`, `SKU_TAKEN`, `BARCODE_TAKEN`, `USERNAME_TAKEN`, `MOQ_VIOLATION`, `STOCK_INSUFFICIENT`, `CREDIT_LIMIT_EXCEEDED`, `PAYMENT_EXCEEDS_REMAINING`, `PAYMENT_INSUFFICIENT`, `SALE_NOT_TEMPO`, `ALREADY_EXISTS`, `ALREADY_VOIDED`, `PRICE_RECOMPUTED`, `SYNC_BATCH_INVALID`, `MAINTENANCE_MODE`, dan `INTERNAL`. Perlu diperhatikan: kode yang terdefinisi adalah `UNAUTHENTICATED` (bukan `UNAUTHORIZED`) dan `STOCK_INSUFFICIENT` (bukan `OUT_OF_STOCK`).
 
 `fields` hanya muncul untuk error validasi (skema Zod); kuncinya adalah path field seperti `occurredAt` atau `items.0.qtyUnit`. Untuk body JSON yang tidak bisa diparsing, responsnya memakai `"message": "Body harus berupa JSON valid"` dengan `"fields": { "_": "JSON tidak valid" }`. Contoh di atas memakai pesan yang benar-benar dihasilkan oleh `src/lib/api/validate.ts`.
 
@@ -51,6 +51,8 @@ Tabel berikut mencakup 43 modul route (`src/app/api/**/route.ts`); satu path dap
 | Method | Path | Role | Deskripsi |
 | --- | --- | --- | --- |
 | GET | `/api/audit-logs` | OWNER | Membaca audit trail (`audit.view`) |
+| GET | `/api/health` | Publik | Health check: `{ok, status, maintenance}` (tanpa sesi, `no-store`) |
+| GET, PATCH | `/api/maintenance` | GET: Semua; PATCH: OWNER, MASTER (`maintenance.manage`) | Status & toggle mode pemeliharaan |
 | POST | `/api/auth/login` | Publik | Login dengan username dan kata sandi |
 | POST | `/api/auth/logout` | Semua | Mengakhiri session |
 | GET | `/api/auth/me` | Semua | Pengguna aktif dan permission-nya |
@@ -67,6 +69,7 @@ Tabel berikut mencakup 43 modul route (`src/app/api/**/route.ts`); satu path dap
 | POST | `/api/products/stock/adjust` | OWNER, ADMIN | Penyesuaian stok (`stock.adjust`) |
 | GET | `/api/products/stock/movements` | OWNER, ADMIN | Riwayat pergerakan stok (`stock.in`) |
 | GET | `/api/products/stock/report` | Semua | Laporan posisi stok |
+| GET | `/api/products/stock/low` | Semua (`stock.view`) | Produk dengan stok di bawah minimum |
 | GET, POST | `/api/purchases` | OWNER, ADMIN | Daftar dan buat purchase order |
 | GET | `/api/purchases/[id]` | OWNER, ADMIN | Detail purchase order |
 | POST | `/api/purchases/[id]/receive` | OWNER, ADMIN | Terima barang dan tambah stok |
@@ -95,6 +98,46 @@ Tabel berikut mencakup 43 modul route (`src/app/api/**/route.ts`); satu path dap
 | POST | `/api/users/[id]/reset-password` | OWNER | Reset kata sandi pengguna |
 
 > Catatan: `customers/[id]/prices`, `products/[id]/prices`, dan `products/[id]/stock` memakai `[id]` sebagai path parameter. Untuk piutang, ganti `[id]` pada `/api/receivables/[id]/payments` dengan `saleId`.
+
+### `GET /api/products/stock/low`
+
+Mengembalikan produk yang stoknya di bawah minimum (izin `stock.view`). Field biaya/margin **tidak disertakan**.
+
+```json
+{
+  "ok": true,
+  "data": {
+    "items": [
+      { "productId": "...", "sku": "...", "name": "...", "stockBase": 0, "minStock": 5, "unit": "pcs", "shortfall": 5 }
+    ]
+  }
+}
+```
+
+## Mode pemeliharaan
+
+### `GET /api/maintenance`
+
+- Semua sesi terautentikasi. Non-MASTER hanya menerima `{ "active": true|false }`; MASTER menerima field lengkap `{ active, reason, detail, startedAt, startedBy }`.
+- Bila dipanggil dalam allowlist saat maintenance aktif, endpoint ini tetap berjalan agar klien bisa menampilkan/mematikan layar pemeliharaan.
+
+### `PATCH /api/maintenance`
+
+- Permission: `maintenance.manage` (OWNER dan MASTER).
+- Body: `{ "active": boolean, "reason"?: string (≤300), "detail"?: string (≤2000) }`. `reason` **wajib** bila `active: true`.
+- Toggle dicatat sebagai `MAINTENANCE_ENABLED`, `MAINTENANCE_UPDATED`, atau `MAINTENANCE_DISABLED`; detail audit diredaksi untuk pembaca non-MASTER.
+
+Saat maintenance aktif, setiap request non-allowlist dari aktor non-MASTER menerima:
+
+```json
+{ "ok": false, "error": { "code": "MAINTENANCE_MODE", "message": "Sistem dalam pemeliharaan, coba lagi nanti" } }
+```
+
+dengan **HTTP 503** dan tanpa alasan/detail. Allowlist: `/api/auth/me`, `/api/auth/logout`, `/api/maintenance`, `/api/health`. MASTER melewati gate ini dan tetap menerima error asli untuk diagnosis.
+
+### `GET /api/health`
+
+Publik (tanpa sesi): `{ "ok": true, "status": "ok", "maintenance": boolean }`, selalu `Cache-Control: no-store`. Dipakai untuk monitoring dan layar pemeliharaan.
 
 ## Contoh: login
 
@@ -263,8 +306,9 @@ Sumber kebenaran permission ada di `src/lib/permissions.ts`:
 | OWNER | Seluruh permission, termasuk `cost.view`, `report.profit`, `user.manage`, `settings.manage`, `audit.view` |
 | ADMIN | Permission OWNER dikurangi `cost.view`, `report.profit`, `user.manage`, `settings.manage`, `audit.view` |
 | KASIR | `sale.create`, `sale.view.self`, `product.view`, `stock.view`, `customer.view.transaction`, `report.sales.self` |
+| MASTER | Seluruh permission OWNER **kecuali** `cost.view` dan `report.profit`; memegang `maintenance.manage`, `audit.view`, `user.manage`, `settings.manage` |
 
-KASIR tidak memiliki `sale.view`, melainkan `sale.view.self`, sehingga endpoint penjualan dan laporan hanya mengembalikan data milik kasir tersebut. Endpoint dengan permission ganda seperti `["sale.view", "sale.view.self"]` sengaja melayani OWNER/ADMIN dan KASIR dengan cakupan data berbeda. Admin tidak bisa melihat harga modal/margin, laporan profit, pengguna, pengaturan, atau audit log.
+KASIR tidak memiliki `sale.view`, melainkan `sale.view.self`, sehingga endpoint penjualan dan laporan hanya mengembalikan data milik kasir tersebut. Endpoint dengan permission ganda seperti `["sale.view", "sale.view.self"]` sengaja melayani OWNER/ADMIN dan KASIR dengan cakupan data berbeda. Admin tidak bisa melihat harga modal/margin, laporan profit, pengguna, pengaturan, atau audit log. MASTER pun tidak bisa melihat data modal/laporan laba, tetapi boleh mengelola pengguna, pengaturan, audit, dan pemeliharaan; hanya MASTER yang dapat membuat/mempromosikan user MASTER, dan MASTER terakhir dilindungi dari penonaktifan.
 
 ## Link internal
 

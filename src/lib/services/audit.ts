@@ -31,6 +31,9 @@ export type AuditAction =
   | "USER_PASSWORD_RESET"
   | "USER_ROLE_CHANGED"
   | "SETTINGS_CHANGED"
+  | "MAINTENANCE_ENABLED"
+  | "MAINTENANCE_DISABLED"
+  | "MAINTENANCE_UPDATED"
   | "SYNC_BATCH_RECEIVED"
   | "PRINT_COUNT_INCREMENTED"
   | "SYNC_STATUS_VIEWED";
@@ -306,9 +309,13 @@ async function writeAuditInClient(
 
     emitAlert(input);
   } catch (e) {
-    // Perilaku lama dipertahankan: kegagalan audit tidak menggagalkan bisnis.
+    // Perilaku lama dipertahankan: kegagalan audit tidak menggagalkan bisnis,
+    // KECUALI produksi tanpa AUDIT_SECRET — itu salah konfigurasi fatal dan
+    // tidak boleh ditelan (audit akan tampak aktif padahal rantai tidak ada).
     console.error("[audit] gagal menulis log:", e);
-    if (strict) {
+    const misconfiguredProd =
+      process.env.NODE_ENV === "production" && configuredAuditSecret() === null;
+    if (strict || misconfiguredProd) {
       // Pesan generik: jangan pernah membocorkan secret atau detail ke caller.
       throw new AppError("INTERNAL", "Gagal menulis audit log");
     }
@@ -404,7 +411,11 @@ export async function listAuditLogs(
         : null,
       entityType: r.entityType,
       entityId: r.entityId,
-      detail: auditDetailData(r.detail),
+      // Redaksi: detail maintenance (alasan/aktor) hanya untuk MASTER.
+      detail:
+        r.action.startsWith("MAINTENANCE_") && session.role !== "MASTER"
+          ? null
+          : auditDetailData(r.detail),
       ip: r.ip,
       createdAt: r.createdAt.toISOString(),
     })),

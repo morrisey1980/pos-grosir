@@ -55,7 +55,7 @@ export function fakeSession(role: Role, userId = `user-${role.toLowerCase()}`): 
 }
 
 export async function realSession(role: Role): Promise<SessionUser> {
-  const username = { OWNER: "owner", ADMIN: "admin", KASIR: "kasir1" }[role];
+  const username = { OWNER: "owner", ADMIN: "admin", KASIR: "kasir1", MASTER: "master" }[role];
   const user = await findUser(username);
   return fakeSession(role, user.id);
 }

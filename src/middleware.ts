@@ -6,7 +6,10 @@ import { NextResponse, type NextRequest } from "next/server";
 import { COOKIE_NAME, verifySessionCookie } from "@/lib/auth/token";
 import { isAllowedOrigin } from "@/lib/api/origin";
 
-const PUBLIC = ["/login", "/api/auth/login"];
+// Base path saat deploy di subpath (mis. /demo-vibeumkm-grosir). Kosong di dev.
+const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+
+const PUBLIC = ["/login", "/api/auth/login", "/api/health"];
 const MUTATION_METHODS = new Set(["POST", "PATCH", "PUT", "DELETE"]);
 
 // rute halaman yang butuh login (kasar; peran penuh di requireSession halaman)
@@ -24,6 +27,16 @@ const PROTECTED_PAGES = [
   "/audit",
   "/cetak",
 ];
+
+/** Buang BASE_PATH agar pemeriksaan rute tetap memakai path logis aplikasi. */
+function stripBasePath(pathname: string): string {
+  if (!BASE_PATH) return pathname;
+  // Wajib batas segmen: /base dan /base/... saja, bukan /baseX (prefix-sibling).
+  if (pathname === BASE_PATH || pathname.startsWith(BASE_PATH + "/")) {
+    return pathname.slice(BASE_PATH.length) || "/";
+  }
+  return pathname;
+}
 
 /**
  * AUTH-02 — cek origin untuk mutasi, dijalankan SEBELUM sesi/HMAC dan sebelum
@@ -59,16 +72,16 @@ function csrfDenied(): NextResponse {
 export default async function middleware(req: NextRequest): Promise<NextResponse> {
   if (blockedByOrigin(req)) return csrfDenied();
 
-  const { pathname } = req.nextUrl;
+  const routePath = stripBasePath(req.nextUrl.pathname);
 
-  if (PUBLIC.some((p) => pathname === p || pathname.startsWith(p + "/"))) {
+  if (PUBLIC.some((p) => routePath === p || routePath.startsWith(p + "/"))) {
     return NextResponse.next();
   }
 
   const token = await verifySessionCookie(req.cookies.get(COOKIE_NAME)?.value);
   const authed = token !== null;
 
-  if (pathname.startsWith("/api")) {
+  if (routePath.startsWith("/api")) {
     // API: kasar saja — 401 bila cookie tidak sah. Login publik sudah ditangani PUBLIC.
     if (!authed) {
       return NextResponse.json(
@@ -84,9 +97,9 @@ export default async function middleware(req: NextRequest): Promise<NextResponse
 
   // Halaman: redirect ke /login bila cookie tidak sah
   const needsAuth =
-    PROTECTED_PAGES.some((p) => pathname === p || pathname.startsWith(p + "/"));
+    PROTECTED_PAGES.some((p) => routePath === p || routePath.startsWith(p + "/"));
   if (needsAuth && !authed) {
-    return NextResponse.redirect(new URL("/login", req.url));
+    return NextResponse.redirect(new URL(`${BASE_PATH}/login`, req.url));
   }
 
   return NextResponse.next();

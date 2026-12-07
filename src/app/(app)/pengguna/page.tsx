@@ -22,7 +22,7 @@ import { useToast } from "@/components/ui/Toast";
 import { usePermissions } from "@/hooks/usePermissions";
 import { formatDateID } from "@/components/ui/format";
 
-type UserRole = "OWNER" | "ADMIN" | "KASIR";
+type UserRole = "OWNER" | "ADMIN" | "KASIR" | "MASTER";
 
 interface UserItem {
   id: string;
@@ -63,6 +63,7 @@ const ROLES: { value: UserRole; label: string }[] = [
   { value: "OWNER", label: "Owner" },
   { value: "ADMIN", label: "Admin" },
   { value: "KASIR", label: "Kasir" },
+  { value: "MASTER", label: "Master (teknis)" },
 ];
 
 const emptyCreateForm = (): CreateForm => ({
@@ -76,6 +77,7 @@ const emptyCreateForm = (): CreateForm => ({
 function roleBadge(role: string) {
   if (role === "OWNER") return <Badge tone="blue">OWNER</Badge>;
   if (role === "ADMIN") return <Badge tone="teal">ADMIN</Badge>;
+  if (role === "MASTER") return <Badge tone="amber">MASTER</Badge>;
   return <Badge tone="slate">KASIR</Badge>;
 }
 
@@ -90,6 +92,9 @@ export default function UsersPage() {
   const toast = useToast();
   const { can, isLoading: permissionsLoading, user: me } = usePermissions();
   const allowed = can("user.manage");
+  // Hanya MASTER yang boleh membuat/mempromosikan MASTER (ditegakkan server).
+  const isMaster = me?.role === "MASTER";
+  const roleOptions = ROLES.filter((r) => r.value !== "MASTER" || isMaster);
 
   const [items, setItems] = useState<UserItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -361,7 +366,7 @@ export default function UsersPage() {
                 onChange={(e) => setCreateForm({ ...createForm, role: e.target.value as UserRole })}
                 required
               >
-                {ROLES.map((r) => (
+                {roleOptions.map((r) => (
                   <option key={r.value} value={r.value}>{r.label}</option>
                 ))}
               </Select>
@@ -420,7 +425,12 @@ export default function UsersPage() {
               disabled={editing?.id === me?.id}
               hint={editing?.id === me?.id ? "Role diri sendiri tidak dapat diubah." : undefined}
             >
-              {ROLES.map((r) => (
+              {!isMaster && editForm.role === "MASTER" && (
+                <option value="MASTER" disabled>
+                  Master (hanya MASTER yang dapat mengubah)
+                </option>
+              )}
+              {roleOptions.map((r) => (
                 <option key={r.value} value={r.value}>{r.label}</option>
               ))}
             </Select>

@@ -14,6 +14,14 @@ process.env.DATABASE_URL = TEST_DB_URL;
 process.env.SESSION_SECRET ??= "test-only-session-secret-0123456789abcdef";
 process.env.SEED_DEMO = "0";
 
+// Suite berjalan pada mode legacy (detail audit polos, tanpa envelope seal).
+// .env dev memuat AUDIT_SECRET; hapus lalu set "" agar Prisma yang memuat ulang
+// .env saat `new PrismaClient()` TIDAK mengisi kembali nilainya (dotenv hanya
+// menulis key yang belum ada di process.env). Test seal tetap men-stub sendiri
+// dengan vi.stubEnv("AUDIT_SECRET", ...).
+delete process.env.AUDIT_SECRET;
+process.env.AUDIT_SECRET = "";
+
 function run(bin: string, args: string[]): void {
   const result = spawnSync(resolve(ROOT, "node_modules", ".bin", bin), args, {
     cwd: ROOT,

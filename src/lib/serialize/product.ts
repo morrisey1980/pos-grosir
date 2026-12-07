@@ -1,7 +1,7 @@
 // lib/serialize/product.ts — ProductDto per role (§3.3). Key rahasia tidak pernah
 // masuk JSON bila role ≠ OWNER (key-nya tidak dibentuk sama sekali).
 
-import type { Role } from "@/lib/permissions";
+import { has, type Role } from "@/lib/permissions";
 import type { ProductBase, ProductOwner } from "./select";
 
 export type ProductRow = ProductBase &
@@ -73,7 +73,7 @@ export function toProductDto(p: ProductRow, role: Role): ProductDto {
     updatedAt: p.updatedAt instanceof Date ? p.updatedAt.toISOString() : String(p.updatedAt),
   };
 
-  if (role !== "OWNER") return base; // tidak ada key costPrice/lastCostPrice/supplier
+  if (!has(role, "cost.view")) return base; // tidak ada key costPrice/lastCostPrice/supplier
 
   return {
     ...base,

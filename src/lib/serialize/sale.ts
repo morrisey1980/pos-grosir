@@ -1,6 +1,6 @@
 // lib/serialize/sale.ts — DTO penjualan per role (§3.6). costPrice & profit: OWNER saja.
 
-import type { Role } from "@/lib/permissions";
+import { has, type Role } from "@/lib/permissions";
 import type { SaleItemBase, SaleItemOwner } from "./select";
 
 export type SaleItemRow = SaleItemBase & Partial<Pick<SaleItemOwner, "costPrice">>;
@@ -97,7 +97,7 @@ export function toItemDto(item: SaleItemRow, role: Role): SaleItemDto {
     discount: item.discount,
     total: item.total,
   };
-  if (role === "OWNER" && item.costPrice !== undefined) {
+  if (has(role, "cost.view") && item.costPrice !== undefined) {
     dto.costPrice = item.costPrice;
     dto.profit = item.total - item.costPrice * item.qtyBase;
   }
@@ -177,7 +177,7 @@ export function toSaleDetailDto(args: {
         : null,
   };
 
-  if (role === "OWNER") {
+  if (has(role, "cost.view")) {
     const cogs = items.reduce((acc, i) => acc + (i.costPrice ?? 0) * i.qtyBase, 0);
     dto.profit = sale.total - cogs;
   }

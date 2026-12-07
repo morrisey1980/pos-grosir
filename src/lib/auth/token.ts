@@ -87,13 +87,19 @@ export async function verifySessionCookie(value: string | undefined | null): Pro
   }
 }
 
-/** Cookie options seragam (HttpOnly, SameSite=Lax, Secure di prod). */
+/**
+ * Cookie options seragam (HttpOnly, SameSite=Lax, Secure di prod).
+ *
+ * `path` mengikuti basePath agar cookie tidak terkirim ke aplikasi lain yang
+ * berbagi domain (mis. demo koperasi di `agenticcoder.my.id`). Deploy di root
+ * (basePath kosong) tetap memakai "/".
+ */
 export function sessionCookieOptions(expiresAt: Date) {
   return {
     httpOnly: true,
     sameSite: "lax" as const,
     secure: process.env.NODE_ENV === "production",
-    path: "/",
+    path: process.env.NEXT_PUBLIC_BASE_PATH || "/",
     expires: expiresAt,
     maxAge: SESSION_MAX_AGE_SEC,
   };

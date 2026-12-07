@@ -13,6 +13,7 @@ import {
 } from "@/lib/auth/session";
 import { db } from "./db";
 import { audit } from "./audit";
+import { getMaintenanceStatus, type MaintenanceStatus } from "./maintenance";
 
 export interface LoginInput {
   username: string;
@@ -275,6 +276,7 @@ export async function me(session: SessionUser): Promise<{
   user: AuthUserDto;
   permissions: string[];
   shift: { startedAt: string };
+  maintenance: MaintenanceStatus;
 }> {
   return {
     user: {
@@ -286,5 +288,6 @@ export async function me(session: SessionUser): Promise<{
     },
     permissions: permissionsOf(session.role),
     shift: { startedAt: session.shiftStartedAt.toISOString() },
+    maintenance: await getMaintenanceStatus(session),
   };
 }

@@ -1,6 +1,6 @@
 // lib/domain/types.ts — tipe murni (tanpa I/O). Enum = string union (ADR-3).
 
-export type Role = "OWNER" | "ADMIN" | "KASIR";
+export type Role = "OWNER" | "ADMIN" | "KASIR" | "MASTER";
 
 export type PaymentType = "TUNAI" | "TEMPO";
 export type SaleStatus = "COMPLETED" | "VOIDED";
@@ -14,12 +14,12 @@ export type StockMovementType =
   | "VOID_SALE"
   | "INITIAL";
 
-export const ROLES: readonly Role[] = ["OWNER", "ADMIN", "KASIR"] as const;
+export const ROLES: readonly Role[] = ["OWNER", "ADMIN", "KASIR", "MASTER"] as const;
 export const PAYMENT_TYPES: readonly PaymentType[] = ["TUNAI", "TEMPO"] as const;
 export const PAYMENT_METHODS: readonly PaymentMethod[] = ["TUNAI", "TRANSFER", "QRIS", "LAIN"] as const;
 
 export const isRole = (v: unknown): v is Role =>
-  v === "OWNER" || v === "ADMIN" || v === "KASIR";
+  v === "OWNER" || v === "ADMIN" || v === "KASIR" || v === "MASTER";
 
 /** Tier harga (bentuk ringkas, sudah termasuk faktor satuan per produk). */
 export interface PriceTierInput {
@@ -78,6 +78,7 @@ export type ApiErrorCode =
   | "PRICE_RECOMPUTED"
   | "SYNC_BATCH_INVALID"
   | "SYNC_IN_PROGRESS"
+  | "MAINTENANCE_MODE"
   | "INTERNAL";
 
 /** Status per item batch sync (§5.4) — kontrak TETAP. */

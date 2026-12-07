@@ -4,6 +4,7 @@
 import type { Prisma } from "@prisma/client";
 import { AppError } from "@/lib/api/errors";
 import type { SessionUser } from "@/lib/auth/session";
+import { has } from "@/lib/permissions";
 import type { StockMovementType } from "@/lib/domain/types";
 import { db, withTx, type Tx } from "./db";
 import { audit } from "./audit";
@@ -107,7 +108,7 @@ export async function stockReport(session: SessionUser): Promise<{
   generatedAt: string;
   costValue?: number;
 }> {
-  const owner = session.role === "OWNER";
+  const owner = has(session.role, "cost.view");
   const products = await db.product.findMany({
     where: { isActive: true },
     select: {

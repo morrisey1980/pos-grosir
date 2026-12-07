@@ -1,0 +1,82 @@
+# docker-compose.demo.yml — demo publik di subpath
+# https://agenticcoder.my.id/demo-vibeumkm-grosir
+#
+# PENTING:
+#   * File `.env.production` WAJIB ada di server (di samping file compose ini)
+#     dan TIDAK boleh masuk repo. Isinya minimal:
+#         DATABASE_URL=file:/data/pos.db
+#         NEXT_PUBLIC_BASE_PATH=/demo-vibeumkm-grosir
+#         APP_ORIGIN=https://agenticcoder.my.id
+#         ALLOWED_ORIGINS=https://agenticcoder.my.id
+#         TRUST_PROXY=1
+#         SESSION_SECRET=<acak 64 karakter>
+#         AUDIT_SECRET=<acak 64 karakter>
+#         SEED_OWNER_PASSWORD=<password owner demo>
+#         SEED_DEMO=1
+#         CRON_TZ=Asia/Jakarta
+#     Lihat `.env.production.example` untuk template.
+#   * `DATABASE_URL=file:/data/pos.db` sengaja absolut ke volume `/data`
+#     (bind mount ./data). Jangan pakai path relatif `file:./...` di sini.
+#   * Jaringan `koperasi-public` sudah ada (external) dan dipakai bersama nginx.
+#   * Runner berjalan sebagai uid/gid 1001 (`nextjs`). Service `init` berjalan
+#     sebagai root agar bisa `prisma db push` lalu menyerahkan kepemilikan
+#     /data ke 1001:1001 (lihat command `chown` di bawah).
+
+name: pos-grosir-demo
+
+services:
+  app:
+    build:
+      context: .
+      # Di-inline saat build; harus sama dengan basePath di URL publik.
+      args:
+        NEXT_PUBLIC_BASE_PATH: /demo-vibeumkm-grosir
+    image: pos-grosir-demo-app:latest
+    container_name: pos-grosir-demo-app
+    env_file: .env.production
+    restart: unless-stopped
+    volumes:
+      - ./data:/data
+    expose:
+      - "3000"          # hanya di jaringan internal; nginx yang mem-publish
+    networks:
+      - koperasi-public
+    healthcheck:
+      # Node 22 punya fetch global, jadi tidak perlu memasang wget/curl.
+      # Path WAJIB memakai basePath.
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/demo-vibeumkm-grosir/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  # Profil sekali-jalan: push skema + seed. Tidak ikut `docker compose up` biasa.
+  init:
+    build:
+      context: .
+      target: builder
+      args:
+        NEXT_PUBLIC_BASE_PATH: /demo-vibeumkm-grosir
+    image: pos-grosir-demo-builder:latest
+    container_name: pos-grosir-demo-init
+    profiles: ["init"]
+    env_file: .env.production
+    # chown di akhir: init berjalan sebagai root, tetapi app (uid 1001) harus
+    # bisa menulis DB SQLite + journal. Aman diulang (idempoten).
+    command: sh -c "npx prisma db push && npm run seed && chown -R 1001:1001 /data"
+    volumes:
+      - ./data:/data
+    networks:
+      - koperasi-public
+    restart: "no"
+
+networks:
+  koperasi-public:
+    external: true
+    name: koperasi-public

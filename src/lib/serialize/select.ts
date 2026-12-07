@@ -2,7 +2,7 @@
 // ditarik dari DB untuk role ≠ OWNER.
 
 import type { Prisma } from "@prisma/client";
-import type { Role } from "@/lib/permissions";
+import { has, type Role } from "@/lib/permissions";
 
 // ---------------------------------------------------------------------------
 // PRODUCT
@@ -57,7 +57,7 @@ export type ProductOwner = Prisma.ProductGetPayload<{ select: typeof productOwne
 
 /** Select produk sesuai role — cabang eksplisit agar tipe tetap presisi. */
 export function productSelect(role: Role) {
-  return role === "OWNER" ? productOwnerSelect : productBaseSelect;
+  return has(role, "cost.view") ? productOwnerSelect : productBaseSelect;
 }
 
 // ---------------------------------------------------------------------------
@@ -90,7 +90,7 @@ export const saleItemOwnerSelect = {
 export type SaleItemOwner = Prisma.SaleItemGetPayload<{ select: typeof saleItemOwnerSelect }>;
 
 export function saleItemSelect(role: Role) {
-  return role === "OWNER" ? saleItemOwnerSelect : saleItemBaseSelect;
+  return has(role, "cost.view") ? saleItemOwnerSelect : saleItemBaseSelect;
 }
 
 // ---------------------------------------------------------------------------

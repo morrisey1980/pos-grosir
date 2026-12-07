@@ -1,12 +1,13 @@
-// src/hooks/idb.ts — IndexedDB client-only (§5.2). TANPA data rahasia untuk role ≠ OWNER.
+// src/hooks/idb.ts — IndexedDB client-only (§5.2).
+// Cache POS TIDAK PERNAH menyimpan data modal: costPrice/lastCostPrice/unitCost/
+// profit/margin selalu dibuang, untuk semua role.
 // Store: outbox, products, customers, sales, meta.
 
 import type { CustomerDto, LocalSale, OutboxEntry, ProductDto, SaleInput } from "@/types/api";
-import type { Role } from "@/lib/permissions";
 import { createId } from "@/lib/uuid";
 
 export const DB_NAME = "pos-grosir";
-export const DB_VERSION = 1;
+export const DB_VERSION = 2;
 export const SYNC_EVENT = "pos:sync-changed";
 
 export function openDB(): Promise<IDBDatabase> {
@@ -16,8 +17,13 @@ export function openDB(): Promise<IDBDatabase> {
       return;
     }
     const req = indexedDB.open(DB_NAME, DB_VERSION);
-    req.onupgradeneeded = () => {
+    req.onupgradeneeded = (event) => {
       const db = req.result;
+      // v2: cache produk lama mungkin berisi cost → buang seluruh store products
+      // (hanya cache; store transaksi/outbox tidak disentuh).
+      if (event.oldVersion > 0 && event.oldVersion < 2 && db.objectStoreNames.contains("products")) {
+        db.deleteObjectStore("products");
+      }
       if (!db.objectStoreNames.contains("outbox")) db.createObjectStore("outbox", { keyPath: "localId" });
       if (!db.objectStoreNames.contains("products")) db.createObjectStore("products", { keyPath: "id" });
       if (!db.objectStoreNames.contains("customers")) db.createObjectStore("customers", { keyPath: "id" });
@@ -76,15 +82,32 @@ export function notifySyncChanged(): void {
   if (typeof window !== "undefined") window.dispatchEvent(new Event(SYNC_EVENT));
 }
 
-/** Hapus field rahasia SEBELUM ditulis ke IndexedDB (ADR-11). */
-export function sanitizeProduct(product: ProductDto, role: Role): ProductDto {
-  if (role === "OWNER") return product;
-  const { costPrice: _c, lastCostPrice: _l, supplier: _s, supplierId: _si, ...safe } = product;
-  return safe;
+/**
+ * Hapus field rahasia SEBELUM ditulis ke IndexedDB (ADR-11).
+ * Cache POS selalu mode POS — tidak pernah menyimpan modal, apa pun role-nya.
+ */
+export function sanitizeProduct(product: ProductDto): ProductDto {
+  // Konstruksi eksplisit field aman — costPrice/lastCostPrice/unitCost/profit/
+  // margin/supplier tidak pernah ikut tersalin.
+  return {
+    id: product.id,
+    sku: product.sku,
+    name: product.name,
+    barcode: product.barcode,
+    description: product.description ?? null,
+    baseUnit: product.baseUnit,
+    units: product.units,
+    priceTiers: product.priceTiers,
+    stockBase: product.stockBase,
+    minStock: product.minStock,
+    moqBase: product.moqBase,
+    isActive: product.isActive,
+    lowStock: product.lowStock,
+  };
 }
 
-export function sanitizeCustomer(customer: CustomerDto, role: Role): CustomerDto {
-  if (role === "OWNER" || role === "ADMIN") return customer;
+/** Cache pelanggan memakai bentuk minimal (cukup untuk transaksi kasir). */
+export function sanitizeCustomer(customer: CustomerDto): CustomerDto {
   // Kasir hanya butuh data transaksi; jangan simpan riwayat/alamat lengkap.
   return {
     id: customer.id,
@@ -172,9 +195,9 @@ export async function cacheMaster(input: {
   units?: unknown[];
   deleted?: string[];
   serverTime?: string;
-}, role: Role): Promise<void> {
-  for (const p of input.products ?? []) await idbPut("products", sanitizeProduct(p, role));
-  for (const c of input.customers ?? []) await idbPut("customers", sanitizeCustomer(c, role));
+}): Promise<void> {
+  for (const p of input.products ?? []) await idbPut("products", sanitizeProduct(p));
+  for (const c of input.customers ?? []) await idbPut("customers", sanitizeCustomer(c));
   for (const id of input.deleted ?? []) {
     await idbDelete("products", id);
     await idbDelete("customers", id);
@@ -182,7 +205,7 @@ export async function cacheMaster(input: {
   if (input.serverTime) await setMeta("lastSyncAt", input.serverTime);
 }
 
-/** Simpan hasil pencarian API ke cache (hanya field aman sesuai role). */
-export async function cacheSearchResults(products: ProductDto[], role: Role): Promise<void> {
-  for (const p of products) await idbPut("products", sanitizeProduct(p, role));
+/** Simpan hasil pencarian API ke cache (selalu bentuk aman POS). */
+export async function cacheSearchResults(products: ProductDto[]): Promise<void> {
+  for (const p of products) await idbPut("products", sanitizeProduct(p));
 }

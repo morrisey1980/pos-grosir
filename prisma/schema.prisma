@@ -23,7 +23,7 @@ model User {
   username     String    @unique
   passwordHash String
   name         String
-  role         String // "OWNER" | "ADMIN" | "KASIR"
+  role         String // "OWNER" | "ADMIN" | "KASIR" | "MASTER"
   isActive     Boolean   @default(true)
   mustChangePassword Boolean @default(true)
   createdAt    DateTime  @default(now())
@@ -399,6 +399,23 @@ model SyncBatch {
   updatedAt DateTime @updatedAt
 
   @@index([actorId, createdAt])
+}
+
+// ---------------------------------------------------------------------------
+// Maintenance mode — singleton (id = "singleton"). Additive: tidak mengubah
+// tabel lain. Dibaca dengan cache in-memory TTL pendek di service maintenance.
+// ---------------------------------------------------------------------------
+
+model SystemState {
+  id                       String    @id
+  maintenanceActive        Boolean   @default(false)
+  maintenanceReason        String?
+  maintenanceDetail        String?
+  maintenanceStartedAt     DateTime?
+  maintenanceStartedBy     String?
+  maintenanceStartedByName String?
+  updatedAt                DateTime  @updatedAt
+  updatedBy                String?
 }
 
 model LoginThrottle {

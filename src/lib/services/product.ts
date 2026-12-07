@@ -3,6 +3,7 @@
 import type { Prisma } from "@prisma/client";
 import { AppError } from "@/lib/api/errors";
 import type { SessionUser } from "@/lib/auth/session";
+import { has } from "@/lib/permissions";
 import { db, withTx } from "./db";
 import { audit } from "./audit";
 import {
@@ -39,7 +40,7 @@ export async function listProducts(
 
   const [total, rows] = await Promise.all([
     db.product.count({ where }),
-    session.role === "OWNER"
+    has(session.role, "cost.view")
       ? db.product.findMany({
           where,
           select: productOwnerSelect,
@@ -66,7 +67,7 @@ export async function listProducts(
 
 async function fetchRow(id: string, role: SessionUser["role"]): Promise<ProductRow | null> {
   const row =
-    role === "OWNER"
+    has(role, "cost.view")
       ? await db.product.findUnique({ where: { id }, select: productOwnerSelect })
       : await db.product.findUnique({ where: { id }, select: productBaseSelect });
   return (row as ProductRow | null) ?? null;
@@ -85,7 +86,7 @@ export async function getByBarcode(
   const row = await db.product.findFirst({
     where: { barcode: code, isActive: true },
     select:
-      session.role === "OWNER" ? productOwnerSelect : productBaseSelect,
+      has(session.role, "cost.view") ? productOwnerSelect : productBaseSelect,
   });
   if (!row) throw AppError.notFound("Produk tidak ditemukan");
   return toProductDto(row as ProductRow, session.role);
@@ -114,7 +115,7 @@ export async function getProductStock(id: string, session: SessionUser) {
       stockBase: true,
       minStock: true,
       baseUnit: { select: { code: true } },
-      ...(session.role === "OWNER" ? { costPrice: true } : {}),
+      ...(has(session.role, "cost.view") ? { costPrice: true } : {}),
     },
   });
   if (!row) throw AppError.notFound("Produk tidak ditemukan");
@@ -127,7 +128,7 @@ export async function getProductStock(id: string, session: SessionUser) {
     unit: row.baseUnit.code,
     belowMin: row.stockBase < row.minStock,
   };
-  if (session.role === "OWNER" && "costPrice" in row) {
+  if (has(session.role, "cost.view") && "costPrice" in row) {
     return { ...base, costPrice: row.costPrice, stockValue: row.stockBase * row.costPrice };
   }
   return base;
@@ -301,7 +302,7 @@ export async function updateProduct(
   if (!existing) throw AppError.notFound("Produk tidak ditemukan");
 
   // costPrice = rahasia owner → Admin/Kasir tidak boleh mengubah/membaca
-  if (input.costPrice !== undefined && session.role !== "OWNER") {
+  if (input.costPrice !== undefined && !has(session.role, "cost.view")) {
     await audit({
       actor: session,
       action: "COST_ACCESS_DENIED",

@@ -22,8 +22,8 @@ import {
 } from "@/lib/api/client";
 import { createId } from "@/lib/uuid";
 import { cacheMaster, enqueueSale, idbGetAll, nextSaleCode } from "@/hooks/idb";
+import { useSession } from "@/components/auth/SessionProvider";
 import { useOnlineStatus } from "@/hooks/useOnlineStatus";
-import { usePermissions } from "@/hooks/usePermissions";
 import { useSyncQueue } from "@/hooks/useSyncQueue";
 import type {
   CustomerDto,
@@ -139,7 +139,7 @@ function ScanIcon() {
 }
 
 export default function KasirPage() {
-  const { role, user, can } = usePermissions();
+  const { user } = useSession();
   const online = useOnlineStatus();
   const { pendingCount, flush } = useSyncQueue();
   const toast = useToast();
@@ -178,7 +178,6 @@ export default function KasirPage() {
   const [receipt, setReceipt] = useState<ReceiptData | null>(null);
 
   const scanRef = useRef<HTMLInputElement>(null);
-  const canCreateSale = can("sale.create");
 
   useEffect(() => {
     let cancelled = false;
@@ -235,7 +234,7 @@ export default function KasirPage() {
               return;
             }
             items = data.items;
-            void cacheMaster({ customers: items }, role ?? "KASIR").catch(() => undefined);
+            void cacheMaster({ customers: items }).catch(() => undefined);
           } else {
             const cached = await idbGetAll<CustomerDto>("customers");
             items = cached.filter((item) => matchesCustomer(item, term));
@@ -253,7 +252,7 @@ export default function KasirPage() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [customerPickerOpen, customerQuery, online, role]);
+  }, [customerPickerOpen, customerQuery, online]);
 
   useEffect(() => {
     if (!customerPickerOpen) return;
@@ -350,7 +349,7 @@ export default function KasirPage() {
 
       if (event.key === "F12") {
         event.preventDefault();
-        if (receipt || paymentOpen || lines.length === 0 || !canCreateSale) return;
+        if (receipt || paymentOpen || lines.length === 0) return;
         setProductOpen(false);
         setCustomerPickerOpen(false);
         setPaymentOpen(true);
@@ -359,7 +358,7 @@ export default function KasirPage() {
 
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [receipt, paymentOpen, productOpen, lines.length, canCreateSale, openProduct]);
+  }, [receipt, paymentOpen, productOpen, lines.length, openProduct]);
 
   const resetAll = useCallback(() => {
     clear();
@@ -379,10 +378,6 @@ export default function KasirPage() {
   const submitPayment = useCallback(
     async (selection: PaymentSelection) => {
       if (submitting || lines.length === 0) return;
-      if (!canCreateSale) {
-        toast.error("Akun Anda tidak memiliki izin membuat penjualan.");
-        return;
-      }
 
       setSubmitting(true);
       setFormError(null);
@@ -459,7 +454,7 @@ export default function KasirPage() {
         id: receiptId,
         code: receiptCode,
         occurredAt: input.occurredAt,
-        cashier: user?.name ?? role ?? "Kasir",
+        cashier: user?.name ?? "",
         items: lines.map((line) => ({
           name: line.product.name,
           qtyUnit: line.qtyUnit,
@@ -525,12 +520,10 @@ export default function KasirPage() {
     [
       submitting,
       lines,
-      canCreateSale,
       globalDiscount,
       total,
       online,
       user?.name,
-      role,
       toast,
       clear,
       flush,
@@ -552,7 +545,7 @@ export default function KasirPage() {
 
           <div className="flex flex-wrap items-center gap-2">
             <span className="inline-flex min-h-9 items-center rounded-full bg-slate-900 px-3 text-sm font-bold text-white">
-              {user?.name ?? role ?? "Kasir"}
+              {user?.name ?? ""}
             </span>
             <span className="inline-flex min-h-9 items-center rounded-full bg-emerald-50 px-3 text-sm font-bold text-emerald-800 ring-1 ring-emerald-200">
               Shift Aktif
@@ -594,9 +587,6 @@ export default function KasirPage() {
           />
         ) : (
           <>
-            {!canCreateSale && (
-              <ErrorBanner message="Akun Anda tidak memiliki izin membuat penjualan." />
-            )}
             {formError && (
               <ErrorBanner message={formError} onRetry={() => setFormError(null)} />
             )}
@@ -757,7 +747,7 @@ export default function KasirPage() {
 
                     <button
                       type="button"
-                      disabled={lines.length === 0 || !canCreateSale || submitting}
+                      disabled={lines.length === 0 || submitting}
                       onClick={() => {
                         setProductOpen(false);
                         setCustomerPickerOpen(false);
@@ -785,7 +775,6 @@ export default function KasirPage() {
         open={productOpen}
         initialQuery={productQuery}
         online={online}
-        role={role}
         onClose={() => {
           setProductOpen(false);
           window.setTimeout(() => scanRef.current?.focus(), 0);
@@ -798,7 +787,6 @@ export default function KasirPage() {
         total={total}
         customer={customer}
         online={online}
-        role={role}
         onClose={() => {
           if (!submitting) setPaymentOpen(false);
         }}

@@ -70,6 +70,9 @@ const ACTION_OPTIONS = [
   { value: "USER_CREATED", label: "Pengguna dibuat" },
   { value: "USER_PASSWORD_RESET", label: "Password direset" },
   { value: "USER_ROLE_CHANGED", label: "Role diubah" },
+  { value: "MAINTENANCE_ENABLED", label: "Pemeliharaan diaktifkan" },
+  { value: "MAINTENANCE_DISABLED", label: "Pemeliharaan dinonaktifkan" },
+  { value: "MAINTENANCE_UPDATED", label: "Pemeliharaan diperbarui" },
 ];
 
 const SENSITIVE: Record<string, Tone> = {
@@ -79,6 +82,9 @@ const SENSITIVE: Record<string, Tone> = {
   PROFIT_REPORT_VIEWED: "amber",
   PRICE_TIER_CHANGED: "amber",
   STOCK_NEGATIVE_FROM_OFFLINE: "red",
+  MAINTENANCE_ENABLED: "amber",
+  MAINTENANCE_DISABLED: "amber",
+  MAINTENANCE_UPDATED: "amber",
 };
 
 function actionTone(action: string): Tone {
@@ -88,8 +94,9 @@ function actionTone(action: string): Tone {
   return "slate";
 }
 
-function detailText(detail: string | null | undefined): string {
-  if (!detail) return "—";
+function detailText(detail: string | null | undefined, action: string): string {
+  // Detail maintenance sengaja diredaksi server untuk non-MASTER.
+  if (!detail) return action.startsWith("MAINTENANCE_") ? "disembunyikan" : "—";
   return detail.length > 120 ? `${detail.slice(0, 120)}…` : detail;
 }
 
@@ -212,7 +219,7 @@ export default function AuditPage() {
       label: "Detail",
       render: (row) => (
         <span className="text-xs text-slate-600" title={row.detail ?? undefined}>
-          {detailText(row.detail)}
+          {detailText(row.detail, row.action)}
         </span>
       ),
     },

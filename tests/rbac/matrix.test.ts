@@ -35,6 +35,7 @@ const MATRIX: readonly [Permission, boolean, boolean, boolean][] = [
   ["user.manage", true, false, false],
   ["settings.manage", true, false, false],
   ["audit.view", true, false, false],
+  ["maintenance.manage", true, false, false],
 ];
 
 const ROLES: readonly Role[] = ["OWNER", "ADMIN", "KASIR"];

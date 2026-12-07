@@ -48,7 +48,15 @@ Login memakai **username**, bukan email.
 | `admin` | `Admin123!` | ADMIN |
 | `kasir1` | `Kasir123!` | KASIR |
 
-Semua akun dibuat dengan `mustChangePassword: true`, jadi kata sandi demo wajib diganti saat login pertama. Ini mencegah kredensial contoh tetap aktif di lingkungan yang lebih terbuka.
+Semua akun demo dibuat dengan `mustChangePassword: true`, jadi kata sandi demo wajib diganti saat login pertama. Ini mencegah kredensial contoh tetap aktif di lingkungan yang lebih terbuka.
+
+Role **MASTER** adalah akun teknis untuk pemeliharaan dan **tidak** disediakan oleh `seed`. Buat manual dengan `scripts/create-master.ts` (wajib env `MASTER_USERNAME` dan `MASTER_PASSWORD` minimal 12 karakter — tidak ada kata sandi default di repo):
+
+```bash
+MASTER_USERNAME=master MASTER_PASSWORD='<kata-sandi-kuat>' npx tsx scripts/create-master.ts
+```
+
+Kredensial akun master di host ini disimpan di luar repo (`~/.local/share/pos/master-credentials.txt`, mode `600`) dan **wajib diganti** setelah login pertama.
 
 Data yang dibuat `seed`: 5 satuan, 5 produk dengan harga bertingkat, 3 pelanggan, 2 supplier, pengaturan aplikasi, purchase order `SM-20261128-001`, dan stok awal. Set `SEED_DEMO=1` saat menjalankan seed jika ingin transaksi demo ikut terisi.
 
@@ -61,8 +69,29 @@ Hak akses berasal dari matriks permission di `src/lib/permissions.ts`, bukan dar
 | OWNER | Penjualan, pembelian, stok, harga, pelanggan, supplier, laporan (termasuk profit), kelola pengguna, pengaturan, audit log | Tidak ada |
 | ADMIN | Operasional harian: transaksi, pembelian penerimaan, stok & penyesuaian, harga, pelanggan, supplier, laporan penjualan/stok/produk terlaris | Tidak memiliki `cost.view`, `report.profit`, `user.manage`, `settings.manage`, `audit.view` |
 | KASIR | Membuat penjualan, melihat penjualan milik sendiri, melihat produk & stok, melihat transaksi pelanggan, laporan penjualan sendiri, sinkronisasi transaksi offline | Hanya `sale.create`, `sale.view.self`, `product.view`, `stock.view`, `customer.view.transaction`, `report.sales.self` |
+| MASTER | Akun teknis: seluruh izin OWNER untuk operasional, pemeliharaan sistem, dan audit — **kecuali** data modal & laporan laba | Tidak memiliki `cost.view` dan `report.profit`; satu-satunya role yang boleh membuat/mempromosikan MASTER |
 
 Alur khas kasir: pilih produk → tentukan satuan (harga bertingkat dihitung ulang dari konversi) → pilih pelanggan → pilih Tunai atau TEMPO → cetak struk 58 mm, surat jalan A4, atau faktur A4. Jika perangkat offline, transaksi masuk ke outbox IndexedDB lalu dikirim lewat `POST /api/sync/transactions` saat koneksi kembali. Detail kontrak API ada di [API.md](./API.md).
+
+## Deploy demo (subpath)
+
+- Deploy demo memakai subpath `/demo-vibeumkm-grosir` (bukan root domain).
+- `NEXT_PUBLIC_BASE_PATH` harus di-inline saat build agar aset/route mengikuti subpath; `next.config.ts` memakai `output: "standalone"`.
+- `.env.production` hanya disimpan di server (mode `600`, jangan commit). Jangan tulis secret ke repo.
+- Nginx melakukan `proxy_pass` ke aplikasi di subpath yang sama.
+- Langkah lengkap, rollback, dan verifikasi ada di `deploy/README-deploy.md`. Artefak terkait: `Dockerfile` dan `docker-compose.demo.yml`.
+
+## Mode pemeliharaan
+
+OWNER atau MASTER dapat menyalakan mode pemeliharaan saat melakukan perawatan sistem. Saat aktif:
+
+- Pengguna non-MASTER (termasuk OWNER) yang membuka aplikasi melihat **layar peringatan generik** ("Sistem dalam pemeliharaan") tanpa alasan/detail teknis.
+- Endpoint selain allowlist (`/api/auth/me`, `/api/auth/logout`, `/api/maintenance`, `/api/health`) mengembalikan **HTTP 503** dengan kode `MAINTENANCE_MODE` dan pesan generik. Ini menjaga data dan mencegah perubahan setengah jadi.
+- **MASTER tetap bisa bekerja** dan melihat alasan/detail asli, termasuk pesan error internal untuk diagnosis.
+- OWNER tetap bisa **mematikan** pemeliharaan dari layar generik lewat tombol "Nonaktifkan Pemeliharaan".
+- Setiap perubahan status dicatat di audit (`MAINTENANCE_ENABLED` / `MAINTENANCE_UPDATED` / `MAINTENANCE_DISABLED`); detail audit diredaksi untuk pembaca non-MASTER.
+
+Endpoint terkait: `GET /api/maintenance` (semua sesi; non-MASTER hanya `{active}`), `PATCH /api/maintenance` (izin `maintenance.manage`), dan `GET /api/health` (publik, `{ok, status, maintenance}`). Status disimpan di tabel `SystemState` (singleton) — additive, tidak mengubah data lama.
 
 ## Perintah
 
@@ -99,7 +128,7 @@ Pemeriksaan tipe: `npx tsc --noEmit`.
 
 ## Verifikasi
 
-- `npm test`: **203/203 test (20 file), stabil 2 run berturut (verifikasi 30 Nov 2026).**
+- `npm test`: **239/239 test (24 file) hijau** (verifikasi 7 Des 2026, suite termasuk role MASTER, layanan pemeliharaan, guard 503, dan anti-leak data modal untuk MASTER).
 - `npx tsc --noEmit`: exit 0, bersih.
 - Build: verifikasi build terakhir — lihat hasil `npm run build` (belum dikonfirmasi lolos pada dokumen ini, jangan menganggap build produksi terverifikasi). Rincian verifikasi remediasi ada di [Status Remediasi](./SECURITY-AUDIT.md#status-remediasi-30-nov-2026).
 - **Production-ready: NO** — review final P1 `PASS` dan `Code-ready: YES`. Jalur backup sudah berjalan: crontab user terpasang (hourly 08:00–20:00 WIB), flashdisk terpasang & terverifikasi, kunci age sudah dites, drill RPO/RTO **LULUS** (backup 1,11 s / restore 1,06 s / gabungan ~2,17 s ≤ 1800 s), offsite Google Drive aktif dengan readback hash identik. Sisa blocker operasional yang jujur: `APP_ORIGIN`/`ALLOWED_ORIGINS` kosong, notifikasi eksternal belum ada (ditunda Owner), crontab di luar jam operasional menunggu Owner, dan client_id rclone shared akan pensiun 2026. Ini bukan defect kode; rincian di [Remediasi P1](./SECURITY-AUDIT.md#remediasi-p1-30-nov-2026).
@@ -111,7 +140,9 @@ Pemeriksaan tipe: `npx tsc --noEmit`.
 - Stok dengan konversi satuan, penyesuaian, pergerakan stok, dan laporan stok.
 - Cetak faktur A4, surat jalan A4, dan struk 58 mm.
 - PWA offline: outbox IndexedDB + sinkronisasi transaksi.
-- RBAC OWNER/ADMIN/KASIR dan audit trail.
+- RBAC OWNER/ADMIN/KASIR/MASTER dan audit trail.
+- **Mode pemeliharaan** manual (toggle OWNER/MASTER) dengan pesan generik untuk pengguna lain dan visibilitas penuh untuk MASTER.
+- Halaman kasir yang **identik antar role**; server tetap menegakkan izin `sale.create` dan menyembunyikan harga modal.
 
 ## Struktur utama
 

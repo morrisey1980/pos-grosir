@@ -1,0 +1,53 @@
+# Build context tidak perlu artefak lokal / rahasia / data runtime.
+node_modules
+.next
+.git
+.gitignore
+
+# Env: JANGAN kirim .env nyata ke image. Contoh aman tetap diizinkan.
+.env
+.env.*
+!.env.production.example
+
+# TypeScript incremental cache
+*.tsbuildinfo
+tsconfig.tsbuildinfo
+
+# Database SQLite & file pendampingnya (jangan abaikan folder prisma/ itu sendiri;
+# schema.prisma dan seed.ts WAJIB ikut ke build context).
+prisma/*.db
+prisma/*.db-journal
+prisma/*.db-wal
+prisma/*.db-shm
+
+# Data volume & backup lokal
+data
+backups
+pos-backups
+*.sqlite
+*.sqlite3
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Test & coverage (tidak dipakai image produksi)
+tests
+coverage
+
+# Kredensial backup / kunci
+*.key
+*.agekey
+*.age
+rclone.conf
+rclone.conf.*
+
+# Dokumentasi tidak diperlukan di dalam image
+docs
+*.md
+
+# Arsip lokal
+*.tar
+*.tar.gz
+*.tgz
+*.zip

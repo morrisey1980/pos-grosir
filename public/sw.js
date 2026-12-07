@@ -1,8 +1,15 @@
-const CACHE_VERSION = "pos-grosir-v1";
+const CACHE_VERSION = "pos-grosir-v4";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const PAGE_CACHE = `${CACHE_VERSION}-pages`;
 
-const PRECACHE_URLS = ["/", "/login", "/kasir", "/manifest.webmanifest"];
+// Dukung deploy subpath (mis. /demo-vibeumkm-grosir). Base diturunkan dari
+// lokasi sw.js sendiri: <base>/sw.js
+const BASE = new URL(self.registration.scope).pathname.replace(/\/$/, "");
+const p = (path) => `${BASE}${path}`;
+
+// JANGAN precache halaman terautentikasi (/kasir): respons yang tersimpan bisa
+// berisi data sesi/role sebelumnya pada perangkat bersama.
+const PRECACHE_URLS = [p("/"), p("/login"), p("/manifest.webmanifest")];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -11,6 +18,14 @@ self.addEventListener("install", (event) => {
       .then((cache) => cache.addAll(PRECACHE_URLS))
       .then(() => self.skipWaiting())
   );
+});
+
+// Halaman terautentikasi di PAGE_CACHE harus hilang saat logout / sesi berakhir,
+// agar user berikutnya di perangkat yang sama tidak melihat konten sesi lama.
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "CLEAR_PAGE_CACHE") {
+    event.waitUntil(caches.delete(PAGE_CACHE));
+  }
 });
 
 self.addEventListener("activate", (event) => {
@@ -28,12 +43,21 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+function stripBase(pathname) {
+  if (!BASE) return pathname;
+  if (pathname === BASE || pathname.startsWith(BASE + "/")) {
+    return pathname.slice(BASE.length) || "/";
+  }
+  return pathname;
+}
+
 function isStaticAsset(url) {
+  const pathname = stripBase(url.pathname);
   return (
-    url.pathname.startsWith("/_next/static/") ||
-    url.pathname.startsWith("/icons/") ||
-    url.pathname === "/manifest.webmanifest" ||
-    url.pathname === "/favicon.ico"
+    pathname.startsWith("/_next/static/") ||
+    pathname.startsWith("/icons/") ||
+    pathname === "/manifest.webmanifest" ||
+    pathname === "/favicon.ico"
   );
 }
 
@@ -44,8 +68,10 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
+  const pathname = stripBase(url.pathname);
+
   // Never cache API responses (sensitive data handled by IndexedDB on client).
-  if (url.pathname.startsWith("/api/")) {
+  if (pathname.startsWith("/api/")) {
     event.respondWith(fetch(request));
     return;
   }
@@ -79,9 +105,14 @@ self.addEventListener("fetch", (event) => {
         .catch(async () => {
           const cached = await caches.match(request);
           if (cached) return cached;
-          const fallback = await caches.match("/kasir");
+          const fallback = await caches.match(p("/"));
           if (fallback) return fallback;
-          return caches.match("/");
+          // Offline dan tidak ada cache: balas teks jelas, bukan undefined
+          // (respondWith(undefined) memicu TypeError di browser).
+          return new Response("Offline — sambungkan kembali ke jaringan.", {
+            status: 503,
+            headers: { "Content-Type": "text/plain; charset=utf-8" },
+          });
         })
     );
     return;

@@ -1,7 +1,7 @@
 // lib/serialize/purchase.ts — unitCost/totalCost hanya OWNER (§3.5).
 // Untuk ADMIN: field diganti `totalCostHidden: true` (bukan sekadar disembunyikan UI).
 
-import type { Role } from "@/lib/permissions";
+import { has, type Role } from "@/lib/permissions";
 import type { PurchaseItemBase, PurchaseItemOwner } from "./select";
 
 export type PurchaseItemRow = PurchaseItemBase &
@@ -50,7 +50,7 @@ export function toPurchaseDto(args: {
   creatorName?: string;
 }): PurchaseDto {
   const { p, items, role, creatorName } = args;
-  const owner = role === "OWNER";
+  const owner = has(role, "cost.view");
 
   const dto: PurchaseDto = {
     id: p.id,

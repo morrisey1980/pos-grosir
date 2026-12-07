@@ -4,6 +4,7 @@
 // tanpa mengikuti redirect 401 otomatis dari apiFetch.
 
 import { useRouter } from "next/navigation";
+import { BASE_PATH } from "@/lib/basePath";
 import { useEffect, useState, type FormEvent } from "react";
 import { Button } from "@/components/ui/Button";
 import { Input } from "@/components/ui/Input";
@@ -14,17 +15,50 @@ interface LoginData {
   permissions: string[];
 }
 
-/** Akun demo sesuai prisma/seed.ts (owner memakai SEED_OWNER_PASSWORD bila di-set). */
+/**
+ * Akun demo sesuai prisma/seed.ts.
+ * Owner TIDAK menampilkan password: seed memakai SEED_OWNER_PASSWORD (rahasia
+ * per-deployment), jadi password default hanya berlaku di seed lokal.
+ */
 const DEMO_ACCOUNTS = [
-  { label: "Owner", username: "owner", password: "Owner123!" },
+  { label: "Owner", username: "owner", password: "" },
   { label: "Admin", username: "admin", password: "Admin123!" },
   { label: "Kasir", username: "kasir1", password: "Kasir123!" },
 ] as const;
 
+const DEFAULT_DEMO = DEMO_ACCOUNTS[1]; // Admin: kredensial seed selalu berlaku
+
+/**
+ * Validasi `next` untuk mencegah open redirect.
+ * - `next` dari client.ts sudah ber-basePath → buang prefix agar router.push()
+ *   (yang otomatis menambah basePath) tidak menghasilkan double prefix.
+ * - Tolak protocol-relative (`//host`), backslash, skema absolut, dan karakter kontrol.
+ */
+function safeNextPath(raw: string | null): string {
+  const fallback = "/kasir";
+  if (!raw) return fallback;
+
+  let path = raw;
+  if (BASE_PATH && (path === BASE_PATH || path.startsWith(BASE_PATH + "/"))) {
+    path = path.slice(BASE_PATH.length) || "/";
+  }
+
+  if (!path.startsWith("/")) return fallback;
+  if (path.startsWith("//")) return fallback;
+  if (path.includes("\\")) return fallback;
+  if (/[\u0000-\u001f\u007f]/.test(path)) return fallback;
+  // Tolak bentuk "scheme:" walau diawali slash (mis. "/javascript:..." bukan vektor
+  // router, tetapi tetap ditolak demi pertahanan berlapis).
+  if (/^\/[a-zA-Z][a-zA-Z0-9+.-]*:/.test(path)) return fallback;
+  // Jangan arahkan kembali ke halaman login (loop).
+  if (path === "/login") return fallback;
+  return path;
+}
+
 export default function LoginPage() {
   const router = useRouter();
-  const [username, setUsername] = useState<string>(DEMO_ACCOUNTS[0].username);
-  const [password, setPassword] = useState<string>(DEMO_ACCOUNTS[0].password);
+  const [username, setUsername] = useState<string>(DEFAULT_DEMO.username);
+  const [password, setPassword] = useState<string>(DEFAULT_DEMO.password);
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -32,9 +66,7 @@ export default function LoginPage() {
   const [nextPath, setNextPath] = useState("/kasir");
 
   useEffect(() => {
-    const candidate = new URLSearchParams(window.location.search).get("next");
-    // Hanya terima path lokal agar tidak menjadi open redirect.
-    setNextPath(candidate && candidate.startsWith("/") && !candidate.startsWith("//") ? candidate : "/kasir");
+    setNextPath(safeNextPath(new URLSearchParams(window.location.search).get("next")));
   }, []);
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
@@ -156,14 +188,14 @@ export default function LoginPage() {
                 className="rounded-lg border border-slate-200 px-2.5 py-1.5 font-medium text-slate-700 hover:border-teal-600 hover:bg-teal-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-teal-600"
                 aria-label={`Isi akun demo ${account.label}`}
               >
-                {account.label}: {account.username} / {account.password}
+                {account.label}: {account.username}
+                {account.password ? ` / ${account.password}` : " / (password khusus)"}
               </button>
             ))}
           </div>
           <p className="mt-2 text-[11px] text-slate-500">
-            Password owner dapat ditimpa oleh <code>SEED_OWNER_PASSWORD</code> di .env. Akun seed
-            menandai <code>mustChangePassword</code>; ganti password melalui menu Profil/Pengaturan
-            bila tersedia.
+            Password owner ditentukan oleh <code>SEED_OWNER_PASSWORD</code> saat seed dan tidak
+            ditampilkan di sini.
           </p>
         </section>
       </div>

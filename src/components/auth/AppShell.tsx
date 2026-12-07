@@ -54,16 +54,18 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { href: "/pengguna", label: "User", glyph: "♟", permission: "user.manage" },
       { href: "/pengaturan", label: "Pengaturan", glyph: "⚙", permission: "settings.manage" },
+      { href: "/maintenance", label: "Pemeliharaan", glyph: "⚑", permission: "maintenance.manage" },
       { href: "/audit", label: "Audit", glyph: "◎", permission: "audit.view" },
       { href: "/laporan/laba", label: "Laporan laba", glyph: "◈", permission: "report.profit" },
     ],
   },
 ];
 
-const ROLE_TONE: Record<Role, "teal" | "blue" | "slate"> = {
+const ROLE_TONE: Record<Role, "teal" | "blue" | "slate" | "amber"> = {
   OWNER: "teal",
   ADMIN: "blue",
   KASIR: "slate",
+  MASTER: "amber",
 };
 
 function Sidebar({
@@ -175,7 +177,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   const toast = useToast();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
-
   useEffect(() => {
     setSidebarOpen(false);
   }, [pathname]);

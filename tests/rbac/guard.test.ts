@@ -15,6 +15,9 @@ vi.mock("@/lib/auth/session", () => ({
   tokenFromRequest: mocks.tokenFromRequest,
 }));
 vi.mock("@/lib/services/audit", () => ({ audit: mocks.audit }));
+vi.mock("@/lib/services/maintenance", () => ({
+  getMaintenanceState: vi.fn(async () => ({ active: false })),
+}));
 
 import { AppError } from "@/lib/api/errors";
 import { guard } from "@/lib/api/guard";
@@ -38,6 +41,7 @@ const TOKEN: Record<Role, string> = {
   OWNER: "owner-token",
   ADMIN: "admin-token",
   KASIR: "kasir-token",
+  MASTER: "master-token",
 };
 
 const req = (path = "/api/probe") => new NextRequest(`http://localhost${path}`);

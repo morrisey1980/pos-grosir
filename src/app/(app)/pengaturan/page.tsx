@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/Layout";
 import { Field, Input } from "@/components/ui/Input";
 import { Button } from "@/components/ui/Button";
+import { MaintenanceControl } from "@/components/maintenance/MaintenanceControl";
 import { useToast } from "@/components/ui/Toast";
 import { usePermissions } from "@/hooks/usePermissions";
 
@@ -312,6 +313,14 @@ export default function SettingsPage() {
           </form>
         )}
       </Card>
+
+      {can("maintenance.manage") && (
+        <div className="mt-4">
+          <Card title="Mode Pemeliharaan">
+            <MaintenanceControl />
+          </Card>
+        </div>
+      )}
     </div>
   );
 }

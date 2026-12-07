@@ -9,10 +9,11 @@ import { apiGet, errorMessage } from "@/lib/api/client";
 import type { MeData } from "@/types/api";
 import type { Role } from "@/lib/permissions";
 
-const ROLE_TONE: Record<Role, "teal" | "blue" | "slate"> = {
+const ROLE_TONE: Record<Role, "teal" | "blue" | "slate" | "amber"> = {
   OWNER: "teal",
   ADMIN: "blue",
   KASIR: "slate",
+  MASTER: "amber",
 };
 
 const PERMISSION_LABELS: Record<string, string> = {
@@ -39,6 +40,7 @@ const PERMISSION_LABELS: Record<string, string> = {
   "user.manage": "Kelola pengguna",
   "settings.manage": "Kelola pengaturan",
   "audit.view": "Lihat audit",
+  "maintenance.manage": "Kelola pemeliharaan",
 };
 
 export default function ProfilPage() {

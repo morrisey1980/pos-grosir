@@ -40,7 +40,7 @@ function assertStockIn(session: SessionUser): void {
 }
 
 function itemSelect(role: Role) {
-  return role === "OWNER" ? purchaseItemOwnerSelect : purchaseItemBaseSelect;
+  return has(role, "cost.view") ? purchaseItemOwnerSelect : purchaseItemBaseSelect;
 }
 
 async function fetch(id: string, role: Role): Promise<PurchaseDto> {

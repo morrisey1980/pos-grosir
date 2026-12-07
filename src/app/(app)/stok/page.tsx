@@ -20,20 +20,23 @@ import { usePermissions } from "@/hooks/usePermissions";
 import { formatDateID, formatNumber, formatRupiah } from "@/components/ui/format";
 
 type StockItem = {
-  id: string;
+  productId: string;
   sku: string;
   name: string;
   stockBase: number;
   minStock: number;
-  unitCode?: string;
-  costValue?: number;
+  unit: string;
+  belowMin?: boolean;
+  costPrice?: number;
+  stockValue?: number;
 };
 
 type Movement = {
   id: string;
   productId: string;
   type: string;
-  qtyBase: number;
+  qtyDelta: number;
+  balanceAfter?: number;
   createdAt: string;
   note?: string;
 };
@@ -49,7 +52,7 @@ type Purchase = {
   status?: string;
 };
 
-type ListResponse<T> = { data: { items: T[] } };
+type ListResponse<T> = { items: T[] };
 
 type PurchaseRow = {
   key: string;
@@ -124,12 +127,10 @@ export default function StockPage() {
     setLoading(true);
     setError(null);
     try {
-      const [report, low] = await Promise.all([
-        apiGet<ListResponse<StockItem>>("/api/products/stock/report"),
-        apiGet<ListResponse<StockItem>>("/api/products/stock/low"),
-      ]);
-      setAllItems(report.data.items ?? []);
-      setLowItems(low.data.items ?? []);
+      const report = await apiGet<ListResponse<StockItem>>("/api/products/stock/report");
+      const items = report.items ?? [];
+      setAllItems(items);
+      setLowItems(items.filter((item) => item.belowMin ?? item.stockBase < item.minStock));
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -142,7 +143,7 @@ export default function StockPage() {
     setPurchaseListError(null);
     try {
       const res = await apiGet<ListResponse<Purchase>>("/api/purchases");
-      setPurchases(res.data.items ?? []);
+      setPurchases(res.items ?? []);
     } catch (err) {
       setPurchaseListError(errorMessage(err));
     } finally {
@@ -154,9 +155,9 @@ export default function StockPage() {
     await Promise.all([loadStock(), loadPurchases()]);
     if (selected) {
       const res = await apiGet<ListResponse<Movement>>(
-        `/api/products/stock/movements?productId=${encodeURIComponent(selected.id)}`
+        `/api/products/stock/movements?productId=${encodeURIComponent(selected.productId)}`
       );
-      setMovements(res.data.items ?? []);
+      setMovements(res.items ?? []);
     }
   }, [loadStock, loadPurchases, selected]);
 
@@ -179,10 +180,10 @@ export default function StockPage() {
           ),
         ]);
         if (!active) return;
-        setSuppliers(supplierRes.data.items ?? []);
+        setSuppliers(supplierRes.items ?? []);
         setProductOptions((prev) => {
           const merged = new Map(prev.map((p) => [p.id, p]));
-          for (const p of productRes.data.items ?? []) merged.set(p.id, p);
+          for (const p of productRes.items ?? []) merged.set(p.id, p);
           return Array.from(merged.values());
         });
       } catch (err) {
@@ -202,9 +203,9 @@ export default function StockPage() {
     setMovementsLoading(true);
     try {
       const res = await apiGet<ListResponse<Movement>>(
-        `/api/products/stock/movements?productId=${encodeURIComponent(item.id)}`
+        `/api/products/stock/movements?productId=${encodeURIComponent(item.productId)}`
       );
-      if (seq === requestSeq.current) setMovements(res.data.items ?? []);
+      if (seq === requestSeq.current) setMovements(res.items ?? []);
     } catch (err) {
       if (seq === requestSeq.current) setMovementsError(errorMessage(err));
     } finally {
@@ -237,7 +238,7 @@ export default function StockPage() {
       (item) =>
         item.name.toLowerCase().includes(q) ||
         item.sku.toLowerCase().includes(q) ||
-        (item.unitCode ?? "").toLowerCase().includes(q)
+        (item.unit ?? "").toLowerCase().includes(q)
     );
   }, [sourceItems, search]);
 
@@ -246,7 +247,7 @@ export default function StockPage() {
     [allItems]
   );
   const totalValue = useMemo(
-    () => allItems.reduce((sum, item) => sum + (item.stockBase || 0) * (item.costValue || 0), 0),
+    () => allItems.reduce((sum, item) => sum + (item.stockValue || 0), 0),
     [allItems]
   );
 
@@ -272,7 +273,7 @@ export default function StockPage() {
       render: (row) => (
         <div>
           <p className="font-medium text-slate-800">{row.name}</p>
-          <p className="text-[11px] text-slate-500">{row.unitCode ?? "-"}</p>
+          <p className="text-[11px] text-slate-500">{row.unit ?? "-"}</p>
         </div>
       ),
     },
@@ -308,7 +309,7 @@ export default function StockPage() {
             align: "right" as const,
             render: (row: StockItem) => (
               <span className="text-slate-700">
-                {formatRupiah((row.stockBase || 0) * (row.costValue || 0))}
+                {formatRupiah(row.stockValue ?? 0)}
               </span>
             ),
           },
@@ -340,16 +341,16 @@ export default function StockPage() {
     {
       key: "type",
       label: "Jenis",
-      render: (row) => <Badge tone={row.qtyBase >= 0 ? "green" : "red"}>{row.type}</Badge>,
+      render: (row) => <Badge tone={row.qtyDelta >= 0 ? "green" : "red"}>{row.type}</Badge>,
     },
     {
       key: "qty",
       label: "Jumlah",
       align: "right",
       render: (row) => (
-        <span className={row.qtyBase >= 0 ? "text-emerald-700" : "text-red-700"}>
-          {row.qtyBase > 0 ? "+" : ""}
-          {formatNumber(row.qtyBase)}
+        <span className={row.qtyDelta >= 0 ? "text-emerald-700" : "text-red-700"}>
+          {row.qtyDelta > 0 ? "+" : ""}
+          {formatNumber(row.qtyDelta)}
         </span>
       ),
     },
@@ -570,7 +571,7 @@ export default function StockPage() {
                   columns={stockColumns}
                   rows={visibleItems}
                   compact
-                  rowKey={(row) => row.id}
+                  rowKey={(row) => row.productId}
                   emptyTitle="Tidak ada produk"
                 />
               </div>

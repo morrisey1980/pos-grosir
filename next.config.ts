@@ -13,8 +13,14 @@ const CSP_REPORT_ONLY = [
   "frame-ancestors 'self'",
 ].join("; ");
 
+const basePath = process.env.NEXT_PUBLIC_BASE_PATH || "";
+
 const nextConfig: NextConfig = {
+  // Artefak produksi mandiri untuk Docker (server.js + node_modules tertrace).
+  // Tidak berpengaruh pada `next dev`; hanya mengubah bentuk hasil `next build`.
+  output: "standalone",
   reactStrictMode: true,
+  ...(basePath ? { basePath, assetPrefix: basePath } : {}),
   // Dibaca saat headers() dipanggil, bukan saat modul dimuat, agar perilaku
   // produksi/dev dapat diuji dan HSTS tidak terkirim lewat HTTP LAN.
   headers: async () => {

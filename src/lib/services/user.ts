@@ -42,8 +42,38 @@ const toDto = (u: UserRow): UserDto => ({
 
 function assertOwner(session: SessionUser): void {
   if (!has(session.role, "user.manage")) {
-    throw new AppError("PERMISSION_DENIED", "Manajemen pengguna hanya untuk Owner");
+    throw new AppError("PERMISSION_DENIED", "Manajemen pengguna hanya untuk Owner/Master");
   }
+}
+
+/** Hanya MASTER yang boleh menetapkan role MASTER (create/promote). */
+function assertCanAssignRole(session: SessionUser, role: Role): void {
+  if (role === "MASTER" && session.role !== "MASTER") {
+    throw new AppError(
+      "PERMISSION_DENIED",
+      "Hanya Master yang dapat membuat atau mempromosikan pengguna menjadi Master"
+    );
+  }
+}
+
+/** User MASTER hanya boleh diubah oleh sesama MASTER (bukan OWNER). */
+function assertCanManageTarget(
+  session: SessionUser,
+  target: { role: string; username: string }
+): void {
+  if (target.role === "MASTER" && session.role !== "MASTER") {
+    throw new AppError(
+      "PERMISSION_DENIED",
+      `Pengguna Master (${target.username}) hanya dapat diubah oleh Master`
+    );
+  }
+}
+
+/** Jumlah MASTER aktif selain `excludeId` — untuk aturan "Master terakhir". */
+async function otherActiveMasters(excludeId: string): Promise<number> {
+  return db.user.count({
+    where: { role: "MASTER", isActive: true, id: { not: excludeId } },
+  });
 }
 
 export async function listUsers(session: SessionUser) {
@@ -64,6 +94,7 @@ export async function createUser(
   session: SessionUser
 ) {
   assertOwner(session);
+  assertCanAssignRole(session, input.role);
   const dup = await db.user.findUnique({ where: { username: input.username } });
   if (dup) throw new AppError("USERNAME_TAKEN", `Username ${input.username} sudah dipakai`);
   const row = await db.user.create({
@@ -98,9 +129,39 @@ export async function updateUser(
   });
   if (!target) throw AppError.notFound("Pengguna tidak ditemukan");
 
+  assertCanManageTarget(session, target);
+
   // Owner tidak boleh mengunci diri sendiri / menurunkan role sendiri.
   if (id === session.userId && (input.isActive === false || (input.role && input.role !== "OWNER"))) {
     throw new AppError("PERMISSION_DENIED", "Owner tidak dapat menonaktifkan atau menurunkan dirinya sendiri");
+  }
+
+  // Master tidak boleh menonaktifkan/menurunkan dirinya sendiri.
+  if (
+    id === session.userId &&
+    session.role === "MASTER" &&
+    (input.isActive === false || (input.role !== undefined && input.role !== "MASTER"))
+  ) {
+    throw new AppError(
+      "PERMISSION_DENIED",
+      "Master tidak dapat menonaktifkan atau menurunkan dirinya sendiri"
+    );
+  }
+
+  // Promosi ke MASTER hanya oleh MASTER.
+  if (input.role !== undefined) assertCanAssignRole(session, input.role);
+
+  // Master terakhir tidak boleh dinonaktifkan/diturunkan.
+  if (
+    target.role === "MASTER" &&
+    (input.isActive === false || (input.role !== undefined && input.role !== "MASTER"))
+  ) {
+    if ((await otherActiveMasters(id)) === 0) {
+      throw new AppError(
+        "VALIDATION_ERROR",
+        "Master terakhir tidak dapat dinonaktifkan atau diturunkan"
+      );
+    }
   }
 
   const row = await withTx(async (tx) => {
@@ -136,8 +197,9 @@ export async function resetPassword(
   session: SessionUser
 ) {
   assertOwner(session);
-  const target = await db.user.findUnique({ where: { id }, select: { id: true, username: true } });
+  const target = await db.user.findUnique({ where: { id }, select: { id: true, username: true, role: true } });
   if (!target) throw AppError.notFound("Pengguna tidak ditemukan");
+  assertCanManageTarget(session, target);
   const row = await db.user.update({
     where: { id },
     data: { passwordHash: await hashPassword(password), mustChangePassword: true },

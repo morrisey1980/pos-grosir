@@ -616,7 +616,22 @@ model Setting {
   updatedBy String?
   updatedAt DateTime @updatedAt
 }
+
+// Singleton status pemeliharaan sistem (additive; satu baris id="singleton").
+model SystemState {
+  id             String    @id @default("singleton")
+  maintenance    Boolean   @default(false)
+  reason         String?
+  detail         String?
+  maintenanceAt  DateTime?
+  maintenanceBy  String?
+  updatedAt      DateTime  @updatedAt
+}
 ```
+
+### 2.2 Mode pemeliharaan (`SystemState`)
+
+Status pemeliharaan disimpan di tabel `SystemState` singleton (`id="singleton"`), bukan di `Setting`, agar penambahan fitur ini **additive** dan tidak menyentuh baris pengaturan lama. Perubahan status dicatat di `AuditLog` (`MAINTENANCE_ENABLED`/`MAINTENANCE_UPDATED`/`MAINTENANCE_DISABLED`).
 
 ### 2.1 Relasi yang perlu diperhatikan saat migrasi
 
@@ -639,7 +654,7 @@ model Setting {
 | Auth | Cookie `sid` (HttpOnly, SameSite=Lax, Secure di prod). Tidak ada Bearer token untuk UI. |
 | Envelope sukses | `{ "ok": true, "data": <T>, "meta"?: {page,total,pageSize} }` |
 | Envelope gagal | `{ "ok": false, "error": { "code": "PERMISSION_DENIED", "message": "...", "fields"?: {"sku":"wajib"} } }` |
-| Status | 200 ok · 201 created · 400 VALIDATION_ERROR · 401 UNAUTHENTICATED · 403 PERMISSION_DENIED · 404 NOT_FOUND · 409 CONFLICT (stok/harga) · 422 BIZ_RULE_VIOLATION (MOQ/limit) · 500 INTERNAL |
+| Status | 200 ok · 201 created · 400 VALIDATION_ERROR · 401 UNAUTHENTICATED · 403 PERMISSION_DENIED · 404 NOT_FOUND · 409 CONFLICT (stok/harga) · 422 BIZ_RULE_VIOLATION (MOQ/limit) · 500 INTERNAL · 503 MAINTENANCE_MODE (respons generik untuk non-MASTER saat maintenance aktif) |
 | List | Query `?page=1&pageSize=25&q=` → `{data:{items:[],total,page,pageSize}}` |
 | Idempotensi | `POST /sales` & `POST /sync/transactions` menerima `id` (UUID client); ulang kirim = 409 `ALREADY_EXISTS` atau status `duplicate` |
 | Validasi body | Zod di `lib/api/validate.ts`; gagal → 400 + `fields` |
@@ -699,7 +714,7 @@ Notasi akses: `ALL` = 3 role · `ADMIN+` = Owner+Admin · `OWNER` = Owner saja �
 | GET | `/api/units` | ALL | daftar satuan aktif |
 | POST | `/api/units` | ADMIN+ | buat satuan baru |
 | GET | `/api/products/stock/report` | ALL (field) | qty semua; `costValue` hanya OWNER |
-| GET | `/api/products/stock/low` | ADMIN+ | stok di bawah minimum |
+| GET | `/api/products/stock/low` | ALL (`stock.view`) | stok di bawah minimum |
 | GET | `/api/products/stock/movements?productId=` | ADMIN+ | kartu stok |
 | POST | `/api/products/stock/adjustments` | ADMIN+ | opname/penyesuaian |
 
@@ -1023,6 +1038,7 @@ PERMISSION_DENIED · SCOPE_DENIED            // SCOPE_DENIED = role boleh, scope
 VALIDATION_ERROR · NOT_FOUND · SKU_TAKEN · BARCODE_TAKEN · USERNAME_TAKEN
 MOQ_VIOLATION · STOCK_INSUFFICIENT · CREDIT_LIMIT_EXCEEDED · PAYMENT_EXCEEDS_REMAINING · SALE_NOT_TEMPO
 ALREADY_EXISTS · ALREADY_VOIDED · PRICE_RECOMPUTED · SYNC_BATCH_INVALID
+MAINTENANCE_MODE                             // 503, pesan generik non-MASTER; MASTER/Owner melihat pesan asli
 INTERNAL
 ```
 
@@ -1034,7 +1050,7 @@ INTERNAL
 
 ```ts
 // lib/permissions.ts
-export type Role = 'OWNER' | 'ADMIN' | 'KASIR';
+export type Role = 'OWNER' | 'ADMIN' | 'KASIR' | 'MASTER';
 export type Permission =
   | 'sale.create' | 'sale.view' | 'sale.view.self' | 'sale.void'
   | 'product.view' | 'product.create' | 'product.edit'
@@ -1044,7 +1060,8 @@ export type Permission =
   | 'receivable.view' | 'receivable.receive'
   | 'report.sales' | 'report.sales.self' | 'report.profit'
   | 'cost.view'                       // cost_price & margin
-  | 'user.manage' | 'settings.manage' | 'audit.view';
+  | 'user.manage' | 'settings.manage' | 'audit.view'
+  | 'maintenance.manage';             // toggle mode pemeliharaan (OWNER + MASTER)
 
 const OWNER: Permission[] = [
   'sale.create','sale.view','sale.void','product.view','product.create','product.edit',
@@ -1052,7 +1069,7 @@ const OWNER: Permission[] = [
   'customer.view.transaction','customer.view.full','customer.edit',
   'receivable.view','receivable.receive',
   'report.sales','report.profit','cost.view',
-  'user.manage','settings.manage','audit.view',
+  'user.manage','settings.manage','audit.view','maintenance.manage',
 ];
 const ADMIN: Permission[] = OWNER.filter(p =>
   !['cost.view','report.profit','user.manage','settings.manage','audit.view'].includes(p));
@@ -1060,9 +1077,14 @@ const KASIR: Permission[] = [
   'sale.create','sale.view.self','product.view','stock.view',
   'customer.view.transaction','report.sales.self',
 ];
+// MASTER = OWNER minus data rahasia bisnis (modal & profit). Tetap memegang
+// audit.view, user.manage, settings.manage, dan maintenance.manage.
+const MASTER: Permission[] = OWNER.filter(p =>
+  !['cost.view','report.profit'].includes(p));
 
 export const PERMISSIONS: Record<Role, ReadonlySet<Permission>> =
-  { OWNER: new Set(OWNER), ADMIN: new Set(ADMIN), KASIR: new Set(KASIR) };
+  { OWNER: new Set(OWNER), ADMIN: new Set(ADMIN), KASIR: new Set(KASIR),
+    MASTER: new Set(MASTER) };
 
 export const has = (role: Role, p: Permission) => PERMISSIONS[role].has(p);
 ```
@@ -1084,6 +1106,9 @@ Pemetaan matriks requirement → permission (wajib persis):
 | Manajemen user | `user.manage` | ✅ | ❌ | ❌ |
 | Pengaturan & diskon global | `settings.manage` | ✅ | ❌ | ❌ |
 | Audit log | `audit.view` | ✅ | ❌ | ❌ |
+| Mode pemeliharaan (toggle) | `maintenance.manage` | ✅ | ❌ | ❌ |
+
+Role **MASTER** (tambahan) = seluruh permission OWNER **kecuali** `cost.view` dan `report.profit`. Karena itu MASTER dapat mengelola pengguna/pengaturan/audit dan menyalakan pemeliharaan, tetapi **tidak** melihat harga modal/margin atau laporan laba. Hanya MASTER yang boleh membuat/mempromosikan MASTER; MASTER tidak bisa menurunkan/menonaktifkan dirinya sendiri, dan MASTER terakhir dilindungi.
 
 ### 4.2 Enforcement dua lapis
 
@@ -1107,9 +1132,14 @@ const POST = guard({ permission: 'sale.void' }, async (req, ctx, session) => {
 
 // guard(): resolve session dari tabel Session (cek revoked & expires)
 //        → 401 UNAUTHENTICATED bila invalid
+//        → cek mode pemeliharaan (SystemState):
+//            active && role != MASTER && path tidak di allowlist
+//              → 503 MAINTENANCE_MODE (body generik, tanpa reason/detail)
 //        → has(session.role, permission) false → 403 PERMISSION_DENIED + AuditLog ACCESS_DENIED
 //        → panggil handler dengan session yang sudah sah
 ```
+
+**Urutan gate penting:** sesi → **pemeliharaan** → permission. Allowlist pemeliharaan (`/api/auth/me`, `/api/auth/logout`, `/api/maintenance`, `/api/health`) tetap berjalan agar klien dapat menampilkan layar generik dan OWNER dapat mematikan pemeliharaan. MASTER melewati gate dan tetap menerima pesan error asli untuk diagnosis; role lain hanya menerima pesan generik. State dibaca dengan cache singkat (~2 detik) agar tidak menambah satu query ke setiap request.
 Server Components (halaman) memanggil `requireSession({ permission })` yang sama — halaman bukan jalur belakang. `RoleGate`/`usePermission` di UI **hanya** menyembunyikan menu (UX), bukan keamanan.
 
 **Lapis 3 — scope row-level** (tiga kasus khusus Kasir):
@@ -1126,6 +1156,8 @@ Prinsip: **query pun tidak pernah menarik kolom rahasia untuk role non-Owner.**
 
 ```ts
 // lib/serialize/select.ts
+// Kolom modal hanya bila pemanggil punya `cost.view` (hanya OWNER; MASTER/ADMIN
+// dan KASIR tidak). Cek memakai permission, bukan nama role.
 export const productSelect = (role: Role) => ({
   id:true, sku:true, name:true, barcode:true, isActive:true,
   stockBase:true, minStock:true, moqBase:true,
@@ -1133,19 +1165,19 @@ export const productSelect = (role: Role) => ({
   units:{select:{factor:true,isDefault:true,unit:{select:{code:true,name:true}}}},
   priceTiers:{select:{minQty:true,minQtyBase:true,priceAmount:true,
                       unit:{select:{code:true}}}},
-  ...(role === 'OWNER' && { costPrice:true, lastCostPrice:true,
+  ...(has(role, 'cost.view') && { costPrice:true, lastCostPrice:true,
        supplier:{select:{id:true,name:true}}} ),   // <-- kolom rahasia
 } satisfies Prisma.ProductSelect);
 
 // lib/serialize/product.ts
 export const toProductDto = (p: Product, role: Role) => {
   const base = { id:p.id, sku:p.sku, name:p.name, ... };
-  if (role === 'OWNER') return { ...base, costPrice:p.costPrice, lastCostPrice:p.lastCostPrice };
+  if (has(role, 'cost.view')) return { ...base, costPrice:p.costPrice, lastCostPrice:p.lastCostPrice };
   return base;   // key tidak pernah ada — JSON.stringify tak punya apa-apa untuk disembunyikan
 };
 ```
 Begitu juga untuk DTO lain:
-- `toSaleDto` → `items[].costPrice` & `profit` hanya OWNER.
+- `toSaleDto` → `items[].costPrice` & `profit` hanya `cost.view` (OWNER).
 - `toCustomerDto` → `outstanding/riwayat` hanya untuk `customer.view.full`.
 - `toPurchaseDto` → `unitCost/totalCost` hanya OWNER; untuk ADMIN hanya qty & tanggal.
 - `toReportDto('profit')` → dipanggil hanya setelah `requirePermission('report.profit')`.
@@ -1198,13 +1230,15 @@ Akses log: `GET /api/audit-logs` — **OWNER saja** (403 untuk Admin/Kasir). Log
 ### 5.2 IndexedDB (satu DB, 3 object store)
 
 ```ts
-// lib/offline/idb.ts — DB "pos-grosir", version 1
+// src/hooks/idb.ts — DB "pos-grosir", version 2 (naik dari v1)
 // store: 'queue'    keyPath 'localId'
 //   { localId, kind: 'sale'|'payment', payload, createdAt, attempts,
 //     lastError?, state: 'pending'|'sending'|'acked'|'failed' }
 // store: 'master'   keyPath 'id'   → cache produk/tier/pelanggan/satuan utk offline lookup
 // store: 'meta'     keyPath 'key'  → { key:'lastSyncAt', value }, { key:'deviceId' }
 ```
+
+**Sanitasi cache wajib:** cache POS selalu berjalan dalam "mode POS" — `sanitizeProduct` menyusun ulang DTO hanya dari field aman sehingga `costPrice`/`lastCostPrice`/`unitCost`/`profit`/`margin`/`supplier` **tidak pernah** masuk IndexedDB, untuk role mana pun (termasuk OWNER). Saat upgrade ke v2, cache lama (format v1) dibersihkan agar sisa field sensitif dari versi sebelumnya tidak tertinggal. Halaman kasir sendiri identik antar role; pembeda data modal sepenuhnya ditegakkan server-side lewat `cost.view`.
 
 `enqueue(kind, payload)` → simpan + `state:'pending'` → panggil `flush()`.
 Setiap transaksi kasir yang dibuat offline juga **langsung di-commit ke cache lokal** (`master`/snapshot riwayat) agar tampil di riwayat kasir tanpa menunggu sync.

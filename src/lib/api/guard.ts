@@ -7,6 +7,32 @@ import { resolveSession, tokenFromRequest, type SessionUser } from "@/lib/auth/s
 import { AppError, isAppError } from "./errors";
 import { fail } from "./response";
 import { audit } from "@/lib/services/audit";
+import { getMaintenanceState } from "@/lib/services/maintenance";
+
+/** Path yang tetap boleh diakses saat maintenance aktif (agar bisa dimatikan). */
+const MAINTENANCE_ALLOWLIST = [
+  "/api/auth/me",
+  "/api/auth/logout",
+  "/api/maintenance",
+  "/api/health",
+];
+
+const BASE_PATH = process.env.NEXT_PUBLIC_BASE_PATH ?? "";
+
+const stripBasePath = (pathname: string): string => {
+  if (!BASE_PATH) return pathname;
+  if (pathname === BASE_PATH || pathname.startsWith(BASE_PATH + "/")) {
+    return pathname.slice(BASE_PATH.length) || "/";
+  }
+  return pathname;
+};
+
+const inMaintenanceAllowlist = (pathname: string): boolean => {
+  const routePath = stripBasePath(pathname);
+  return MAINTENANCE_ALLOWLIST.some(
+    (p) => routePath === p || routePath.startsWith(p + "/")
+  );
+};
 
 export interface GuardOptions {
   /**
@@ -51,6 +77,23 @@ export function guard<C = RouteCtx>(opts: GuardOptions, handler: Handler<C>) {
       if (ip) active.ip = ip;
       if (userAgent) active.userAgent = userAgent;
 
+      // Maintenance: MASTER & path allowlist tetap lanjut; lainnya 503 generik.
+      const maintenance = await getMaintenanceState();
+      if (maintenance.active) {
+        const pathname = new URL(req.url).pathname;
+        const allowed =
+          active.role === "MASTER" || inMaintenanceAllowlist(pathname);
+        if (!allowed) {
+          // Body WAJIB generik — jangan pernah sertakan reason/detail/stack.
+          const res = fail(
+            "MAINTENANCE_MODE",
+            "Sistem dalam pemeliharaan, coba lagi nanti"
+          );
+          res.headers.set("Cache-Control", "no-store");
+          return res;
+        }
+      }
+
       if (opts.permission) {
         const needed = Array.isArray(opts.permission) ? opts.permission : [opts.permission];
         const allowed = needed.some((p) => has(active.role, p));
@@ -81,6 +124,10 @@ export function guard<C = RouteCtx>(opts: GuardOptions, handler: Handler<C>) {
         return fail("VALIDATION_ERROR", "Data tidak valid");
       }
       console.error("[api] unhandled error:", e);
+      // MASTER melihat pesan error asli untuk diagnosis; role lain generik.
+      if (session?.role === "MASTER") {
+        return fail("INTERNAL", e instanceof Error ? e.message : String(e));
+      }
       return fail("INTERNAL", "Terjadi kesalahan pada server");
     }
   };

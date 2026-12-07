@@ -18,6 +18,14 @@ export interface ApiErrorBody {
   };
 }
 
+export interface MaintenanceStatus {
+  active: boolean;
+  reason?: string | null;
+  detail?: string | null;
+  startedAt?: string | null;
+  startedBy?: string | null;
+}
+
 export interface MeData {
   user: {
     id: string;
@@ -28,6 +36,7 @@ export interface MeData {
   };
   permissions: Permission[];
   shift: { startedAt: string };
+  maintenance?: MaintenanceStatus;
 }
 
 export interface UnitDto {
