@@ -149,6 +149,29 @@ basePath harus diteruskan utuh.
 
 ---
 
+## 6b. Basic Auth untuk demo publik (opsional, disarankan)
+
+Demo publik dengan DB yang bisa ditulis sebaiknya dilindungi lapisan HTTP
+Basic Auth. Template ada di `deploy/nginx-basic-auth.conf`.
+
+```bash
+mkdir -p /opt/koperasi/nginx/conf.d/auth
+HASH=$(openssl passwd -apr1 "$PASSWORD")
+printf 'demo:%s\n' "$HASH" > /opt/koperasi/nginx/conf.d/auth/pos-demo.htpasswd
+chown 0:101 /opt/koperasi/nginx/conf.d/auth /opt/koperasi/nginx/conf.d/auth/pos-demo.htpasswd
+chmod 750 /opt/koperasi/nginx/conf.d/auth
+chmod 640 /opt/koperasi/nginx/conf.d/auth/pos-demo.htpasswd
+docker exec <NGINX_CONTAINER> nginx -t && docker exec <NGINX_CONTAINER> nginx -s reload
+```
+
+Penting: file htpasswd **tidak** diletakkan di web root, dan gid `101` adalah
+user `nginx` di image resmi (tanpa izin baca worker → HTTP 500). Endpoint
+`/api/health` sengaja `auth_basic off` agar monitoring tetap berjalan.
+
+Untuk menonaktifkan: hapus dua baris `auth_basic*` dari location utama, lalu
+`nginx -t` + reload. Kredensial demo disimpan di server pada
+`/opt/pos-grosir/credentials.txt` (mode 600), tidak di repo.
+
 ## 7. Smoke test
 
 ```bash
@@ -165,8 +188,12 @@ curl -sSI https://agenticcoder.my.id/demo-vibeumkm-grosir | head -n 5
 ```
 
 Login demo memakai akun `owner` dengan `SEED_OWNER_PASSWORD` dari
-`.env.production` (user akan diminta ganti password pada login pertama sesuai
-kebijakan `mustChangePassword`).
+`.env.production`. Pada deployment demo ini `mustChangePassword` dinonaktifkan
+untuk akun seed (lihat `deploy/reset-demo.sh`), supaya demo tidak terkunci
+setelah pengunjung pertama mengganti password.
+
+Bila Basic Auth diaktifkan (lihat §6b), semua request web—termasuk aset dan
+API—memerlukan kredensial HTTP, kecuali `/api/health`.
 
 ---
 
@@ -216,3 +243,29 @@ docker compose -f docker-compose.demo.yml --profile init run --rm init
 | `SQLITE_READONLY` / gagal tulis DB | jalankan ulang service `init` (men-chown `/data` ke 1001) |
 | `PrismaClientInitializationError` | `DATABASE_URL=file:/data/pos.db` dan volume `./data:/data` terpasang |
 | nginx 502 | app belum healthy, atau container nginx tidak satu network `koperasi-public` |
+
+---
+
+## 10. Reset otomatis & monitoring
+
+Skrip (ada di repo, disalin ke server):
+
+| Skrip | Fungsi | Jadwal |
+|---|---|---|
+| `deploy/reset-demo.sh` | `prisma db push --force-reset` + seed + `mustChangePassword=false` + restart app | 03:00 WIB (20:00 UTC) |
+| `deploy/monitor-demo.sh` | Cek health container + endpoint publik; auto `force-recreate` bila unhealthy; log hanya saat masalah | tiap 5 menit |
+
+Pemasangan cron (root):
+
+```bash
+install -m 644 deploy/cron-pos-demo /etc/cron.d/pos-demo
+chmod 755 deploy/reset-demo.sh deploy/monitor-demo.sh
+```
+
+Log: `/opt/pos-grosir/monitor.log` (kosong = tidak ada alert).
+
+> Server berzona UTC. `0 20 * * *` = 03:00 WIB. Bila TZ server berubah,
+> sesuaikan jam cron.
+
+**Peringatan:** reset menghapus seluruh data demo. Jangan arahkan skrip ini ke
+database produksi.

@@ -16,6 +16,7 @@ Penambahan role teknis MASTER dan mode pemeliharaan manual, plus perbaikan navig
   - `GET /api/health` — publik, `{ok, status, maintenance}`.
 - Halaman `/maintenance`, layar peringatan generik, banner, dan kartu kontrol di pengaturan.
 - Deploy demo subpath `/demo-vibeumkm-grosir` (basePath/assetPrefix, manifest dinamis, service worker v4, `output: standalone`, `Dockerfile` + `docker-compose.demo.yml` + nginx).
+- Operasional demo: HTTP Basic Auth (nginx, health tetap publik), reset DB harian 03:00 WIB (`deploy/reset-demo.sh`), dan monitoring 5 menit + auto-restart (`deploy/monitor-demo.sh`, `/etc/cron.d/pos-demo`).
 
 ### Changed
 

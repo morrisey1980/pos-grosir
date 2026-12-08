@@ -1,0 +1,7 @@
+# /etc/cron.d/pos-demo — monitoring & reset demo POS Grosir.
+# Server berzona UTC: 20:00 UTC = 03:00 WIB.
+SHELL=/bin/bash
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+
+*/5 * * * * root /opt/pos-grosir/deploy/monitor-demo.sh
+0 20 * * * root /opt/pos-grosir/deploy/reset-demo.sh >> /opt/pos-grosir/monitor.log 2>&1
