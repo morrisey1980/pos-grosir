@@ -39,6 +39,12 @@ Penambahan role teknis MASTER dan mode pemeliharaan manual, plus perbaikan navig
 - Boundary `stripBasePath` diperbaiki di middleware dan guard (`/base` vs `/baseX`) agar klasifikasi rute publik/maintenance tidak salah.
 - Audit fail-fast di produksi bila `AUDIT_SECRET` kosong (kegagalan seal tidak lagi ditelan untuk event keamanan).
 - Service worker menghapus `PAGE_CACHE` saat logout/sesi berakhir dan tidak lagi mem-precache `/kasir`, mengurangi risiko data sesi lama terbaca di perangkat bersama.
+- Service worker v5: tidak mem-precache `/`, hanya menyimpan aset statis, request RSC/GET dinamis network-only, dan `CLEAR_PAGE_CACHE` menghapus `PAGE_CACHE` + `STATIC_CACHE`.
+- Validasi env saat startup (`src/instrumentation.ts`): `SESSION_SECRET`/`AUDIT_SECRET` wajib di produksi agar container gagal start, bukan gagal per-request.
+- Seed wajib `SEED_OWNER_PASSWORD` (tanpa fallback `Owner123!`) dan tidak lagi mencetak kredensial ke log.
+- `deploy/reset-demo.sh`: guard `DATABASE_URL=file:/data/pos.db`, stop app sebelum `--force-reset`, start setelahnya.
+- `deploy/monitor-demo.sh`: backoff recreate 1x/15 menit, alert state-change opsional via `ALERT_WEBHOOK_URL`, log mode 600.
+- nginx: `limit_req` pada location demo (rate limit Basic Auth).
 - Test suite diperluas: total **239 test (24 file)** mencakup matriks RBAC MASTER, layanan pemeliharaan, guard 503/allowlist, dan anti-leak data modal untuk MASTER.
 
 ## [0.1.0] - 2026-11-29

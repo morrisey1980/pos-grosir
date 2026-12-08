@@ -1,4 +1,4 @@
-const CACHE_VERSION = "pos-grosir-v4";
+const CACHE_VERSION = "pos-grosir-v5";
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const PAGE_CACHE = `${CACHE_VERSION}-pages`;
 
@@ -9,7 +9,9 @@ const p = (path) => `${BASE}${path}`;
 
 // JANGAN precache halaman terautentikasi (/kasir): respons yang tersimpan bisa
 // berisi data sesi/role sebelumnya pada perangkat bersama.
-const PRECACHE_URLS = [p("/"), p("/login"), p("/manifest.webmanifest")];
+// Hanya aset publik. "/" TIDAK di-precache: server me-redirect ke /kasir
+// sehingga HTML terautentikasi bisa tersimpan sebagai key "/".
+const PRECACHE_URLS = [p("/login"), p("/manifest.webmanifest")];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -24,7 +26,11 @@ self.addEventListener("install", (event) => {
 // agar user berikutnya di perangkat yang sama tidak melihat konten sesi lama.
 self.addEventListener("message", (event) => {
   if (event.data && event.data.type === "CLEAR_PAGE_CACHE") {
-    event.waitUntil(caches.delete(PAGE_CACHE));
+    // Hapus SEMUA cache aplikasi: PAGE_CACHE + STATIC_CACHE (precache "/" lama
+    // dapat berisi HTML /kasir). Aset statis akan diisi ulang saat online.
+    event.waitUntil(
+      Promise.all([caches.delete(PAGE_CACHE), caches.delete(STATIC_CACHE)])
+    );
   }
 });
 
@@ -118,16 +124,19 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  // Default: network-first with cache fallback for other same-origin GETs.
+  // RSC payload & request dinamis: network-only (jangan pernah disimpan).
+  if (url.searchParams.has("_rsc") || request.headers.get("RSC") === "1") {
+    event.respondWith(fetch(request));
+    return;
+  }
+
+  // Default: network-only untuk GET dinamis. Cache hanya aset statis di atas,
+  // agar respons berisi data sesi tidak tersimpan lintas user.
   event.respondWith(
-    fetch(request)
-      .then((response) => {
-        if (response && response.ok) {
-          const copy = response.clone();
-          caches.open(STATIC_CACHE).then((cache) => cache.put(request, copy));
-        }
-        return response;
-      })
-      .catch(() => caches.match(request))
+    fetch(request).catch(
+      async () =>
+        (await caches.match(request)) ??
+        new Response("Offline", { status: 503, headers: { "Content-Type": "text/plain" } })
+    )
   );
 });

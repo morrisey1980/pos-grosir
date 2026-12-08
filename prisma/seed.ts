@@ -29,8 +29,14 @@ const db = new PrismaClient();
 // ---------------------------------------------------------------------------
 // §7.1 Pengguna
 // ---------------------------------------------------------------------------
+const OWNER_PASSWORD = process.env.SEED_OWNER_PASSWORD;
+if (!OWNER_PASSWORD) {
+  console.error("[seed] SEED_OWNER_PASSWORD wajib di-set (tidak ada fallback password).");
+  process.exit(1);
+}
+
 const USERS = [
-  { username: "owner", name: "Pak Budi", role: "OWNER", password: process.env.SEED_OWNER_PASSWORD || "Owner123!" },
+  { username: "owner", name: "Pak Budi", role: "OWNER", password: OWNER_PASSWORD },
   { username: "admin", name: "Andi", role: "ADMIN", password: "Admin123!" },
   { username: "kasir1", name: "Siti", role: "KASIR", password: "Kasir123!" },
 ] as const;
@@ -468,7 +474,7 @@ async function main(): Promise<void> {
   }
 
   console.log("[seed] selesai ✓");
-  console.log("[seed] akun: owner/Owner123! · admin/Admin123! · kasir1/Kasir123!");
+  console.log("[seed] akun demo siap (password tidak dicetak)");
 }
 
 // referensi map sku→id (diisi saat main() berjalan)

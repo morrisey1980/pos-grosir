@@ -168,6 +168,10 @@ Penting: file htpasswd **tidak** diletakkan di web root, dan gid `101` adalah
 user `nginx` di image resmi (tanpa izin baca worker → HTTP 500). Endpoint
 `/api/health` sengaja `auth_basic off` agar monitoring tetap berjalan.
 
+Pertahanan tambahan yang sudah dipasang: `limit_req_zone ... rate=10r/s`
+(`burst=60`, http context) pada location demo untuk membatasi brute force
+Basic Auth. Sesuaikan bila perlu.
+
 Untuk menonaktifkan: hapus dua baris `auth_basic*` dari location utama, lalu
 `nginx -t` + reload. Kredensial demo disimpan di server pada
 `/opt/pos-grosir/credentials.txt` (mode 600), tidak di repo.
@@ -262,10 +266,27 @@ install -m 644 deploy/cron-pos-demo /etc/cron.d/pos-demo
 chmod 755 deploy/reset-demo.sh deploy/monitor-demo.sh
 ```
 
-Log: `/opt/pos-grosir/monitor.log` (kosong = tidak ada alert).
+Log: `/opt/pos-grosir/monitor.log` (kosong = tidak ada alert). Recreate app
+dibatasi 1x/15 menit agar tidak terjadi restart loop. Isi `ALERT_WEBHOOK_URL`
+di `.env.production` untuk notifikasi eksternal (dikirim hanya saat status
+berubah dari sehat → gagal).
 
 > Server berzona UTC. `0 20 * * *` = 03:00 WIB. Bila TZ server berubah,
 > sesuaikan jam cron.
 
 **Peringatan:** reset menghapus seluruh data demo. Jangan arahkan skrip ini ke
 database produksi.
+
+---
+
+## 11. Risiko yang diterima (demo ini)
+
+- **App berbagi network Docker `koperasi-public`** dengan container koperasi.
+  Container lain di host yang sama dapat memanggil app langsung tanpa Basic
+  Auth. Ini diterima karena seluruh container dikelola operator yang sama;
+  untuk isolasi penuh, buat network internal khusus app+nginx dan lepaskan app
+  dari `koperasi-public`.
+- **Kredensial Basic Auth dipakai bersama**; rotasi berkala dan reset harian
+  membatasi dampak.
+- **IndexedDB** tidak dibersihkan saat logout (outbox offline sengaja
+  dipertahankan). Untuk perangkat bersama, bersihkan data situs secara manual.
