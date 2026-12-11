@@ -80,11 +80,15 @@ Halaman `/kasir` menerima barcode lewat dua jalur yang bisa dipakai bergantian:
 | Mode | Cara kerja | Catatan |
 | --- | --- | --- |
 | **Scanner HID/USB/Bluetooth** | Perangkat mengirim karakter seperti keyboard, diakhiri `Enter` | Bekerja saat fokus di kolom scan maupun lewat listener global `keydown` saat fokus bukan di input. Syarat listener global: jeda antar karakter ≤ 50 ms, diakhiri `Enter`, kode ≥ 4 karakter, dedupe 500 ms, dan listener nonaktif saat modal/struk terbuka. |
-| **Scan kamera** | Modal pratinjau dengan pemilih kamera (`<select>`) dan tombol **Senter** bila perangkat mendukung | Deteksi memakai `BarcodeDetector` bila tersedia (Chrome/Android), fallback lazy `@zxing/browser` untuk perangkat tanpa API tersebut (mis. iOS/Safari). Format: ean_13, ean_8, code_128, code_39, upc_a, upc_e, itf, qr_code. |
+| **Scan kamera** | Modal pratinjau dengan pemilih kamera (`<select>`), tombol **Senter** bila perangkat mendukung, dan tombol **Layar penuh** | Deteksi memakai `BarcodeDetector` bila tersedia (Chrome/Android), fallback lazy `@zxing/browser` untuk perangkat tanpa API tersebut (mis. iOS/Safari). Format: ean_13, ean_8, code_128, code_39, upc_a, upc_e, itf, qr_code. |
 
 Hasil scan langsung masuk keranjang. Jika produk tidak ditemukan, muncul toast dan modal **Menu Produk** terbuka dengan kata kunci hasil scan. Lookup memakai `GET /api/products/barcode/[code]` (izin `product.view`): prioritas field `barcode`, lalu fallback SKU (persis atau UPPERCASE). Saat offline, lookup memakai cache IndexedDB (barcode/SKU/nama), jadi scan tetap bisa dipakai sebelum sinkronisasi.
 
 Kamera hanya berjalan di **HTTPS atau localhost**; server mengirim `Permissions-Policy: camera=(self), microphone=()`. Izin kamera diminta per-browser dan bisa dicabut kapan saja, jadi tidak perlu konfigurasi tambahan di server selain header tersebut.
+
+Tombol **Layar penuh** (di samping **Senter**) memakai Fullscreen API native (`requestFullscreen`/`webkitRequestFullscreen`) agar pratinjau kamera mengisi layar tanpa UI browser. Bila API tidak didukung atau permintaannya ditolak, aplikasi jatuh ke mode *immersive* CSS: modal memenuhi viewport dan scroll `body` dikunci, sehingga tampilan tetap lapang walau browser menolak fullscreen. Keluar lewat tombol **✕ Keluar layar penuh**, dan mode ini otomatis berakhir saat modal ditutup. Pemilih kamera dan senter tetap tersedia di panel bawah.
+
+Di **iPhone Safari**, Fullscreen API untuk elemen tidak didukung, sehingga kamera selalu memakai mode *immersive* dan UI browser tetap terlihat. Untuk pengalaman paling lapang, pasang aplikasi ke Home Screen (PWA) — lihat catatan PWA di [Fitur utama](#fitur-utama).
 
 ### Troubleshooting scan
 
@@ -137,7 +141,7 @@ Pemeriksaan tipe: `npx tsc --noEmit`.
 - `TRUST_PROXY` **tidak diset secara default**; nilai yang dikenal hanya `1` atau `"true"` (nilai lain diabaikan). Jangan diset kecuali aplikasi benar-benar berada di belakang reverse proxy tepercaya; bila diset sembarangan, klien dapat memalsukan IP lewat `X-Forwarded-For` untuk menghindari throttle login.
 - Jika diset (`1` atau `"true"`), aplikasi memakai **entri terakhir** `x-forwarded-for` atau `x-real-ip` sebagai IP klien. Tanpa itu, IP dicatat sebagai `unknown` (lihat [Status Remediasi](./SECURITY-AUDIT.md#status-remediasi-30-nov-2026)).
 - `APP_ORIGIN` / `ALLOWED_ORIGINS` adalah **allowlist origin untuk mutasi** (`POST`/`PATCH`/`PUT`/`DELETE`), dipisah koma atau spasi. Bila kosong, aplikasi fallback ke origin request agar dev/LAN tetap berfungsi; di produksi kondisi ini memunculkan warning **sekali per proses**. Isi allowlist dengan origin aplikasi yang sah saat deployment (lihat [Remediasi P1](./SECURITY-AUDIT.md#remediasi-p1-30-nov-2026)).
-- Header keamanan: `Strict-Transport-Security` aktif **hanya di produksi** (`NODE_ENV=production`) dan dimaksudkan untuk deployment HTTPS; tidak dikirim di dev/HTTP LAN. `Content-Security-Policy-Report-Only` dipakai untuk observasi (bukan enforce) dan tidak memaksa `upgrade-insecure-requests`. `Permissions-Policy` mengizinkan kamera untuk origin sendiri (`camera=(self)`) dan mematikan mikrofon (`microphone=()`), sejalan dengan fitur scan kamera di `/kasir`. Service worker memakai `CACHE_VERSION = "pos-grosir-v6"` (precache aset statis, halaman dinamis network-only); alur notifikasi PWA tidak berubah.
+- Header keamanan: `Strict-Transport-Security` aktif **hanya di produksi** (`NODE_ENV=production`) dan dimaksudkan untuk deployment HTTPS; tidak dikirim di dev/HTTP LAN. `Content-Security-Policy-Report-Only` dipakai untuk observasi (bukan enforce) dan tidak memaksa `upgrade-insecure-requests`. `Permissions-Policy` mengizinkan kamera untuk origin sendiri (`camera=(self)`) dan mematikan mikrofon (`microphone=()`), sejalan dengan fitur scan kamera di `/kasir`. Service worker memakai `CACHE_VERSION = "pos-grosir-v7"` (precache aset statis, halaman dinamis network-only); alur notifikasi PWA tidak berubah.
 - `AUDIT_SECRET` (grup audit) **wajib diisi di produksi**: tanpa itu tidak ada baris audit unsealed yang ditulis dan muncul `[audit-alert] AUDIT_SECRET_MISSING_IN_PRODUCTION`. Jangan memakai nilai demo atau menyimpannya di repo.
 - `BACKUP_RCLONE_CONFIG` meng-override path config `rclone` untuk offsite; tanpa itu, `RCLONE_CONFIG` memakai default bawaan kode (`scripts/lib/backup-config.ts`). Di host saat ini di-override ke `/home/ferrymorrisey/.config/rclone/rclone.conf` (mode 600, di luar repo) dengan remote `pos-backup:` (Google Drive).
 - `BACKUP_MAX_STATUS_AGE_HOURS` mengatur usia maksimal `lastSuccessAt` untuk healthcheck/prune (default 25 jam).
@@ -161,7 +165,9 @@ Pemeriksaan tipe: `npx tsc --noEmit`.
 - Stok dengan konversi satuan, penyesuaian, pergerakan stok, dan laporan stok.
 - Cetak faktur A4, surat jalan A4, dan struk 58 mm.
 - PWA offline: outbox IndexedDB + sinkronisasi transaksi.
-- **Scan barcode di kasir** dengan dua mode: scanner HID/USB/Bluetooth (keyboard-wedge) dan scan kamera (pemilih kamera + tombol senter).
+- **Scan barcode di kasir** dengan dua mode: scanner HID/USB/Bluetooth (keyboard-wedge) dan scan kamera (pemilih kamera + tombol senter). Modal kamera punya tombol **Layar penuh** yang memakai Fullscreen API native, dengan fallback *immersive* CSS bila API tidak tersedia.
+- **Tombol layar penuh aplikasi** (⛶) di header global untuk memfullscreen-kan seluruh halaman; disembunyikan otomatis bila browser tidak mendukung.
+- **PWA layar penuh**: manifest memakai `display: "fullscreen"` (dengan `display_override`) sehingga aplikasi yang dipasang ke Home Screen berjalan tanpa UI browser. Berlaku hanya setelah dipasang; iOS mengabaikan manifest fullscreen dan tetap memakai perilaku standalone.
 - RBAC OWNER/ADMIN/KASIR/MASTER dan audit trail.
 - **Mode pemeliharaan** manual (toggle OWNER/MASTER) dengan pesan generik untuk pengguna lain dan visibilitas penuh untuk MASTER.
 - Halaman kasir yang **identik antar role**; server tetap menegakkan izin `sale.create` dan menyembunyikan harga modal.

@@ -8,6 +8,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Modal } from "@/components/ui/Modal";
 import {
+  FULLSCREEN_EVENTS,
+  exitFullscreen,
+  getFullscreenElement,
+  requestElementFullscreen,
+  supportsFullscreen,
+} from "@/lib/fullscreen";
+import {
   formatCameraLabel,
   isPlausibleScan,
   normalizeScanCode,
@@ -62,6 +69,7 @@ function cameraErrorMessage(cause: unknown): string {
 
 export function CameraScanner({ open, onClose, onDetected }: CameraScannerProps) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const shellRef = useRef<HTMLDivElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const controlsRef = useRef<ScannerControls | null>(null);
   const timerRef = useRef<number | null>(null);
@@ -76,10 +84,43 @@ export function CameraScanner({ open, onClose, onDetected }: CameraScannerProps)
   const [error, setError] = useState<string | null>(null);
   const [torchSupported, setTorchSupported] = useState(false);
   const [torchOn, setTorchOn] = useState(false);
+  // `fsActive` = Fullscreen API native; `immersive` = fallback CSS penuh layar
+  // untuk browser tanpa API elemen (mis. iPhone Safari).
+  const [fsActive, setFsActive] = useState(false);
+  const [immersive, setImmersive] = useState(false);
+  const expanded = fsActive || immersive;
 
   useEffect(() => {
     onDetectedRef.current = onDetected;
   }, [onDetected]);
+
+  // Sinkronkan status fullscreen native; keluar native mereset kedua mode.
+  useEffect(() => {
+    const sync = () => {
+      const element = getFullscreenElement(document);
+      const shell = shellRef.current;
+      const withinShell =
+        element !== null &&
+        shell !== null &&
+        (element === shell || (element instanceof Node && shell.contains(element)));
+      setFsActive(withinShell);
+      if (!withinShell) setImmersive(false);
+    };
+    sync();
+    FULLSCREEN_EVENTS.forEach((event) => document.addEventListener(event, sync));
+    return () =>
+      FULLSCREEN_EVENTS.forEach((event) => document.removeEventListener(event, sync));
+  }, []);
+
+  // Mode immersive: kunci scroll body, pulihkan saat keluar / unmount.
+  useEffect(() => {
+    if (!immersive) return;
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, [immersive]);
 
   const stopAll = useCallback(() => {
     if (timerRef.current !== null) {
@@ -309,6 +350,9 @@ export function CameraScanner({ open, onClose, onDetected }: CameraScannerProps)
       cancelled = true;
       generationRef.current += 1;
       stopAll();
+      void exitFullscreen(document).catch(() => {});
+      setFsActive(false);
+      setImmersive(false);
     };
   }, [open, listDevices, startCamera, stopAll]);
 
@@ -317,6 +361,7 @@ export function CameraScanner({ open, onClose, onDetected }: CameraScannerProps)
     () => () => {
       generationRef.current += 1;
       stopAll();
+      void exitFullscreen(document).catch(() => {});
     },
     [stopAll]
   );
@@ -339,17 +384,57 @@ export function CameraScanner({ open, onClose, onDetected }: CameraScannerProps)
     void startCamera(deviceId || pickPreferredCamera(devices));
   }, [deviceId, devices, startCamera]);
 
+  const exitScannerFullscreen = useCallback(async () => {
+    try {
+      await exitFullscreen(document);
+    } catch {
+      // Browser bisa menolak bila fullscreen sudah berakhir.
+    }
+    setFsActive(false);
+    setImmersive(false);
+  }, []);
+
+  const toggleFullscreen = useCallback(async () => {
+    if (fsActive || immersive) {
+      await exitScannerFullscreen();
+      return;
+    }
+    const shell = shellRef.current;
+    if (!shell || !supportsFullscreen(document)) {
+      setImmersive(true);
+      return;
+    }
+    try {
+      await requestElementFullscreen(shell);
+    } catch {
+      setImmersive(true);
+    }
+  }, [fsActive, immersive, exitScannerFullscreen]);
+
   return (
     <Modal open={open} onClose={onClose} title="Scan Barcode (Kamera)" width="max-w-xl">
-      <div className="space-y-3">
-        <div className="relative aspect-[4/3] w-full overflow-hidden rounded-xl bg-black">
+      <div
+        ref={shellRef}
+        className={expanded ? "fixed inset-0 z-[80] flex flex-col bg-black" : "space-y-3"}
+      >
+        <div
+          className={
+            expanded
+              ? "relative flex min-h-0 flex-1 flex-col bg-black"
+              : "relative aspect-[4/3] w-full overflow-hidden rounded-xl bg-black"
+          }
+        >
           <video
             ref={videoRef}
             autoPlay
             playsInline
             muted
             aria-label="Pratinjau kamera"
-            className="h-full w-full object-cover"
+            className={
+              expanded
+                ? "min-h-0 w-full flex-1 object-contain"
+                : "h-full w-full object-cover"
+            }
           />
           <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
             <div className="h-2/3 w-4/5 rounded-lg border-2 border-white/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.3)]" />
@@ -374,46 +459,92 @@ export function CameraScanner({ open, onClose, onDetected }: CameraScannerProps)
               )}
             </div>
           )}
-        </div>
-
-        <label className="block">
-          <span className="mb-1 block text-sm font-bold text-slate-800">Kamera</span>
-          <select
-            value={deviceId}
-            onChange={(event) => void startCamera(event.target.value)}
-            disabled={devices.length === 0}
-            className="min-h-12 w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-base font-semibold text-slate-900 focus:border-blue-600 focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-100 disabled:bg-slate-100 disabled:text-slate-500"
-          >
-            <option value="">Kamera default</option>
-            {devices.map((device, index) => (
-              <option key={device.deviceId || `camera-${index}`} value={device.deviceId}>
-                {formatCameraLabel(device.label, index)}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <div className="flex flex-wrap items-center gap-2">
-          {torchSupported && (
+          {expanded && (
             <button
               type="button"
-              onClick={() => void toggleTorch()}
-              aria-pressed={torchOn}
-              className={[
-                "inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 text-sm font-bold focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600",
-                torchOn
-                  ? "border-amber-400 bg-amber-100 text-amber-900"
-                  : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50",
-              ].join(" ")}
+              onClick={() => void exitScannerFullscreen()}
+              aria-label="Keluar layar penuh"
+              className="absolute right-3 top-3 z-10 inline-flex min-h-11 min-w-11 items-center justify-center rounded-full bg-slate-900/70 px-3 text-lg font-bold text-white hover:bg-slate-900 focus:outline-none focus-visible:ring-2 focus-visible:ring-white"
             >
-              <span aria-hidden>🔦</span>
-              Senter {torchOn ? "aktif" : "mati"}
+              <span aria-hidden>✕</span>
             </button>
           )}
-          <p className="min-w-0 flex-1 text-xs font-semibold leading-relaxed text-slate-600 sm:text-sm">
-            Arahkan barcode ke dalam bingkai. Setelah terbaca, kamera berhenti dan barang langsung
-            masuk keranjang.
-          </p>
+        </div>
+
+        <div
+          className={
+            expanded ? "shrink-0 space-y-3 bg-slate-900/85 p-3" : "space-y-3"
+          }
+        >
+          <label className="block">
+            <span
+              className={`mb-1 block text-sm font-bold ${
+                expanded ? "text-slate-100" : "text-slate-800"
+              }`}
+            >
+              Kamera
+            </span>
+            <select
+              value={deviceId}
+              onChange={(event) => void startCamera(event.target.value)}
+              disabled={devices.length === 0}
+              className="min-h-12 w-full rounded-xl border-2 border-slate-300 bg-white px-3 text-base font-semibold text-slate-900 focus:border-blue-600 focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-100 disabled:bg-slate-100 disabled:text-slate-500"
+            >
+              <option value="">Kamera default</option>
+              {devices.map((device, index) => (
+                <option key={device.deviceId || `camera-${index}`} value={device.deviceId}>
+                  {formatCameraLabel(device.label, index)}
+                </option>
+              ))}
+            </select>
+          </label>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {torchSupported && (
+              <button
+                type="button"
+                onClick={() => void toggleTorch()}
+                aria-pressed={torchOn}
+                className={[
+                  "inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 text-sm font-bold focus:outline-none focus-visible:ring-2",
+                  torchOn
+                    ? "border-amber-400 bg-amber-100 text-amber-900"
+                    : expanded
+                      ? "border-white/30 bg-white/10 text-white hover:bg-white/20"
+                      : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50",
+                  expanded ? "focus-visible:ring-white" : "focus-visible:ring-blue-600",
+                ].join(" ")}
+              >
+                <span aria-hidden>🔦</span>
+                Senter {torchOn ? "aktif" : "mati"}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => void toggleFullscreen()}
+              aria-label={expanded ? "Keluar dari layar penuh" : "Layar penuh"}
+              aria-pressed={expanded}
+              className={[
+                "inline-flex min-h-11 items-center gap-2 rounded-lg border px-3 text-sm font-bold focus:outline-none focus-visible:ring-2",
+                expanded
+                  ? "border-white/30 bg-white/10 text-white hover:bg-white/20 focus-visible:ring-white"
+                  : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50 focus-visible:ring-blue-600",
+              ].join(" ")}
+            >
+              <span aria-hidden className="text-base leading-none">
+                ⛶
+              </span>
+              {expanded ? "Keluar layar penuh" : "Layar penuh"}
+            </button>
+            <p
+              className={`min-w-0 flex-1 text-xs font-semibold leading-relaxed sm:text-sm ${
+                expanded ? "text-slate-300" : "text-slate-600"
+              }`}
+            >
+              Arahkan barcode ke dalam bingkai. Setelah terbaca, kamera berhenti dan barang langsung
+              masuk keranjang.
+            </p>
+          </div>
         </div>
       </div>
     </Modal>

@@ -11,6 +11,7 @@ import { useOnlineStatus } from "@/hooks/useOnlineStatus";
 import { usePermissions } from "@/hooks/usePermissions";
 import { useSyncQueue } from "@/hooks/useSyncQueue";
 import { Button } from "@/components/ui/Button";
+import { FullscreenButton } from "@/components/ui/FullscreenButton";
 import { Badge } from "@/components/ui/Layout";
 import { useToast } from "@/components/ui/Toast";
 import type { Permission, Role } from "@/lib/permissions";
@@ -255,6 +256,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             >
               Sinkron{pendingCount > 0 ? ` (${pendingCount})` : ""}
             </Button>
+            <FullscreenButton />
             <Button
               size="sm"
               variant="ghost"

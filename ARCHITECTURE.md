@@ -212,10 +212,11 @@ pos-grosir/
 │   │   │   ├── layout.ts            # helper rincian toko, format terbilang
 │   │   │   └── format.ts            # rupiah, tanggal ID, nomor faktur
 │   │   ├── barcode.ts               # normalisasi + validasi kode scan (murni, tanpa I/O)
+│   │   ├── fullscreen.ts            # helper Fullscreen API: supportsFullscreen, getFullscreenElement, requestElementFullscreen, exitFullscreen, FULLSCREEN_EVENTS
 │   │   └── uuid.ts, basePath.ts, pricing-client.ts   # uuid v4 client+server, base path, hitung harga di klien
 │   │
 │   ├── components/
-│   │   ├── ui/ (Button, Input, Select, Dialog, Table, Badge, Toast)
+│   │   ├── ui/ (Button, Input, Select, Dialog, Table, Badge, Toast, FullscreenButton)
 │   │   ├── layout/ (Sidebar.tsx, Topbar.tsx, RoleGate.tsx)   # RoleGate hanya menyembunyikan menu
 │   │   ├── kasir/ (CartLine, PriceTierBadge, QtyInput)
 │   │   ├── produk/ (PriceTierEditor, UnitConversionEditor)
@@ -230,6 +231,8 @@ pos-grosir/
 ```
 
 **Catatan:** semua halaman server membaca data lewat `lib/services/*` langsung (bukan lewat fetch ke API sendiri) — API route hanya untuk kebutuhan client component & sync. Ini menghindari dobel-kerja dan menjaga satu jalur bisnis logic.
+
+**Catatan PWA & layar penuh:** manifest dinamis ada di `src/app/manifest.ts` dan memakai `display: "fullscreen"` dengan `display_override: ["fullscreen", "standalone"]`, sehingga aplikasi yang dipasang (Add to Home Screen) berjalan tanpa UI browser. Nilai ini hanya berlaku pada mode terpasang, bukan pada tab browser biasa; iOS Safari mengabaikan manifest fullscreen dan tetap memakai perilaku *standalone*. Fullscreen di dalam aplikasi memakai helper `lib/fullscreen.ts`: tombol kamera memanggil Fullscreen API native dengan fallback *immersive* CSS, sedangkan tombol header (`components/ui/FullscreenButton.tsx`) memfullscreen-kan `document.documentElement` dan menyembunyikan dirinya bila API tidak tersedia. Di iPhone Safari Fullscreen API untuk elemen tidak didukung, jadi tombol header tidak tampil dan kamera memakai *immersive*.
 
 ---
 
@@ -1460,7 +1463,7 @@ Dijalankan `npm run seed`. Idempoten (upsert by key). Password dari `SEED_OWNER_
 | R3 | **Drift permission** — route baru dibuat tanpa `permission` | Kebocoran data rahasia diam-diam | Enforce lewat wrapper `guard()` (default deny), lint rule: setiap file di `app/api/**` wajib memakai `guard`, + matrix & leak test CI (§4.5). |
 | R4 | **Biaya query laporan** — laporan laba harus join `SaleItem.costPrice` untuk ribuan baris | Laporan bulanan makin lambat | Materialisasi ringkasan harian (tabel agregat atau view) saat >50k baris; sementara index `(occurredAt)` + `(createdBy, occurredAt)` sudah cukup. |
 | R5 | **Audit log tumbuh tak terbatas & bisa dipakai untuk menyamarkan jejak** | Tabel ratusan ribu baris, pencarian lambat | Rollup bulanan ke file/arsip + index `createdAt`; log hanya-append (tanpa hapus) dijaga `Restrict`. |
-| R6 | **Service worker menyajikan data master basi** | Harga lama tampil setelah admin mengubah tier | Cache shell only (aset) untuk `sw.js` dengan `CACHE_VERSION = "pos-grosir-v6"` (naikkan versi setiap rilis agar cache lama dibuang); data master selalu dari IndexedDB + tarikan `sync/master` — jangan pernah cache `GET /api/**` di Cache API. |
+| R6 | **Service worker menyajikan data master basi** | Harga lama tampil setelah admin mengubah tier | Cache shell only (aset) untuk `sw.js` dengan `CACHE_VERSION = "pos-grosir-v7"` (naikkan versi setiap rilis agar cache lama dibuang); data master selalu dari IndexedDB + tarikan `sync/master` — jangan pernah cache `GET /api/**` di Cache API. |
 | R7 | **Clock perangkat meleset** | `occurredAt` aneh, laporan harian meleset | Validasi skew di sync (§5.4), tampilkan jam server di UI, jadwal kerja dihitung dari zona toko (Asia/Jakarta) eksplisit. |
 | R8 | **Barcode scanner HID vs keyboard biasa** | Input ganda/pertama terpotong, produk salah | Listener global `keydown` (capture) yang hanya aktif saat fokus bukan `input`/`textarea`/`select`/`contenteditable`; jeda antar-ketikan ≤50 ms menandai input scanner, commit saat `Enter`, kode minimal 4 karakter, dedupe 500 ms; listener nonaktif saat modal kamera/pembayaran/produk/pelanggan atau struk terbuka. Normalisasi/validasi di `src/lib/barcode.ts`; kamera lewat `CameraScanner.tsx` (`BarcodeDetector`, fallback lazy `@zxing/browser`), hasil akhirnya tetap `GET /api/products/barcode/:code`. |
 | R9 | **Backup & kehilangan file DB** | SD card/hosting rusak = seluruh riwayat hilang | Cron harian `sqlite3 ... ".backup"` + salin ke 2 lokasi (disk lokal + cloud gratis), dicek otomatis: bila backup gagal → AuditLog + banner Owner. |

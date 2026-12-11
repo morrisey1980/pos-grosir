@@ -20,6 +20,10 @@ Penambahan role teknis MASTER, mode pemeliharaan manual, perbaikan navigasi hala
 - **Scan kamera di `/kasir`**: modal pratinjau, pemilih kamera (`<select>`), dan tombol **Senter** bila perangkat mendukung. Deteksi memakai `BarcodeDetector` bila tersedia (Chrome/Android) dan fallback lazy `@zxing/browser` untuk perangkat tanpa API itu (mis. iOS/Safari). Format yang didukung: ean_13, ean_8, code_128, code_39, upc_a, upc_e, itf, qr_code.
 - Pesan error kamera yang ramah (izin ditolak, kamera tidak ditemukan, butuh HTTPS) dengan tombol **Coba lagi**, plus lookup offline lewat cache IndexedDB (barcode/SKU/nama).
 - Test baru: `tests/barcode/scan.test.ts` (helper murni scan) dan `tests/api/products-barcode.test.ts` (lookup barcode/SKU), di luar angka total 239 test yang tercatat sebelumnya.
+- **Layar penuh kamera** di modal Scan Barcode: tombol **Layar penuh** di samping Senter memakai Fullscreen API native (`requestFullscreen`/`webkitRequestFullscreen`), dengan fallback *immersive* CSS (modal memenuhi viewport, scroll `body` dikunci) bila API tidak didukung/ditolak. Keluar lewat tombol **✕ Keluar layar penuh**; mode berakhir otomatis saat modal ditutup.
+- **Tombol layar penuh aplikasi** (⛶) di header global (`AppShell`) untuk memfullscreen-kan `document.documentElement`; tidak ditampilkan bila browser tidak mendukung, dengan `aria-pressed` dan label aksesibel.
+- **PWA fullscreen**: `src/app/manifest.ts` memakai `display: "fullscreen"` dan `display_override: ["fullscreen", "standalone"]` (berlaku setelah aplikasi dipasang).
+- Helper `src/lib/fullscreen.ts` (`supportsFullscreen`, `getFullscreenElement`, `requestElementFullscreen`, `exitFullscreen`, `FULLSCREEN_EVENTS`) dan suite `tests/fullscreen/fullscreen.test.ts` (14 test).
 
 ### Changed
 
@@ -27,7 +31,7 @@ Penambahan role teknis MASTER, mode pemeliharaan manual, perbaikan navigasi hala
 - Halaman kasir kini **identik antar role** (tanpa conditional permission di UI); server tetap menegakkan `sale.create`.
 - Cache IndexedDB naik ke versi 2 dan **tidak pernah** menyimpan `costPrice`/`lastCostPrice`/`unitCost`/`profit`/`margin` untuk role mana pun; cache lama dibersihkan saat upgrade.
 - Pengecekan data modal dipindah ke permission `cost.view` (bukan cek role langsung).
-- Service worker naik ke `CACHE_VERSION = "pos-grosir-v6"`; strategi cache tetap: aset statis di-precache, halaman/RSC dinamis network-only.
+- Service worker naik ke `CACHE_VERSION = "pos-grosir-v7"`; strategi cache tetap: aset statis di-precache, halaman/RSC dinamis network-only.
 - Header `Permissions-Policy: camera=(self), microphone=()` dikirim agar scan kamera hanya memakai kamera perangkat sendiri dan mikrofon tetap mati.
 - Endpoint `GET /api/products/barcode/[code]` kini memprioritaskan `barcode` lalu fallback SKU (persis atau UPPERCASE), dengan izin `product.view` dan `404 NOT_FOUND` bila tidak ada yang cocok.
 
