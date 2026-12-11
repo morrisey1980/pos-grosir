@@ -96,7 +96,7 @@ Aturan anti-siklus: dependensi selalu "ke bawah" (route → service → domain) 
 ```
 pos-grosir/
 ├── package.json
-├── next.config.ts                  # headers security, PWA terkait
+├── next.config.ts                  # header keamanan, termasuk `Permissions-Policy: camera=(self), microphone=()`
 ├── tsconfig.json
 ├── tailwind.config.ts
 ├── .env                             # DATABASE_URL="file:./dev.db", SESSION_SECRET, SEED_OWNER_PASSWORD
@@ -125,8 +125,7 @@ pos-grosir/
 │   │   ├── (app)/                   # semua halaman setelah login
 │   │   │   ├── layout.tsx           # sidebar + topbar + session guard (server component)
 │   │   │   ├── dashboard/page.tsx
-│   │   │   ├── kasir/page.tsx                   # MODUL 2: order cepat (scan barcode/HID)
-│   │   │   ├── kasir/_components/ (ProductSearch.tsx, CartTable.tsx, BarcodeInput.tsx, PaymentDialog.tsx)
+│   │   │   ├── kasir/page.tsx                   # MODUL 2: order cepat (scan HID + kamera)
 │   │   │   ├── transaksi/page.tsx               # riwayat + filter + cetak ulang
 │   │   │   ├── transaksi/[id]/page.tsx          # detail transaksi
 │   │   │   ├── piutang/page.tsx                 # MODUL 3: laporan piutang/tunggakan
@@ -212,7 +211,8 @@ pos-grosir/
 │   │   ├── print/
 │   │   │   ├── layout.ts            # helper rincian toko, format terbilang
 │   │   │   └── format.ts            # rupiah, tanggal ID, nomor faktur
-│   │   └── utils/ (barcode.ts, date.ts, id.ts)   # id.ts = uuid v4 client+server
+│   │   ├── barcode.ts               # normalisasi + validasi kode scan (murni, tanpa I/O)
+│   │   └── uuid.ts, basePath.ts, pricing-client.ts   # uuid v4 client+server, base path, hitung harga di klien
 │   │
 │   ├── components/
 │   │   ├── ui/ (Button, Input, Select, Dialog, Table, Badge, Toast)
@@ -222,7 +222,7 @@ pos-grosir/
 │   │   ├── laporan/ (SummaryCards, SalesTable, ProfitTable)
 │   │   └── print/ (PrintToolbar, PrintButton)
 │   │
-│   ├── hooks/ (useBarcodeScanner.ts, useOnlineStatus.ts, useSyncQueue.ts, usePermission.ts)
+│   ├── hooks/ (idb.ts, useOnlineStatus.ts, usePermissions.ts, useSyncQueue.ts)
 │   └── types/ (api.ts — tipe response API, shared.ts)
 │
 ├── tests/ (domain/pricing.test.ts, domain/units.test.ts, rbac/matrix.test.ts, api/sales.test.ts)
@@ -762,7 +762,9 @@ Notasi akses: `ALL` = 3 role · `ADMIN+` = Owner+Admin · `OWNER` = Owner saja �
 // efek samping: AuditLog action=PRICE_TIER_CHANGED (before/after di detail)
 ```
 
-**GET `/api/products/barcode/8992387001`** — 404 `PRODUCT_NOT_FOUND` bila tidak ada. Respons untuk kasir sudah termasuk tier harga & stok (untuk validasi MOQ/stock).
+**GET `/api/products/barcode/:code`** — izin `product.view`; lookup **barcode lebih dulu, lalu fallback SKU** (nilai `term` apa adanya, kemudian `term.toUpperCase()`), 404 `NOT_FOUND` bila keduanya tidak ada. Respons untuk kasir sudah termasuk tier harga & stok (untuk validasi MOQ/stock).
+
+**Alur scan di kasir:** `src/lib/barcode.ts` menormalkan kandidat (`normalizeScanCode`) dan menyaring yang tidak masuk akal (`isPlausibleScan`) sebelum lookup — listener HID hanya mengumpulkan karakter, bukan menembak API per ketikan. Urutan resolusi: (1) lookup online ke `/api/products/barcode/:code`; (2) bila offline/gagal, cari di cache IndexedDB `products` (cocok barcode/SKU/nama); (3) masukkan ke keranjang. Pemisahan normalisasi dari I/O membuat aturan kode identik di jalur online maupun offline.
 
 ---
 
@@ -1458,9 +1460,9 @@ Dijalankan `npm run seed`. Idempoten (upsert by key). Password dari `SEED_OWNER_
 | R3 | **Drift permission** — route baru dibuat tanpa `permission` | Kebocoran data rahasia diam-diam | Enforce lewat wrapper `guard()` (default deny), lint rule: setiap file di `app/api/**` wajib memakai `guard`, + matrix & leak test CI (§4.5). |
 | R4 | **Biaya query laporan** — laporan laba harus join `SaleItem.costPrice` untuk ribuan baris | Laporan bulanan makin lambat | Materialisasi ringkasan harian (tabel agregat atau view) saat >50k baris; sementara index `(occurredAt)` + `(createdBy, occurredAt)` sudah cukup. |
 | R5 | **Audit log tumbuh tak terbatas & bisa dipakai untuk menyamarkan jejak** | Tabel ratusan ribu baris, pencarian lambat | Rollup bulanan ke file/arsip + index `createdAt`; log hanya-append (tanpa hapus) dijaga `Restrict`. |
-| R6 | **Service worker menyajikan data master basi** | Harga lama tampil setelah admin mengubah tier | Cache shell only (aset) untuk `sw.js`; data master selalu dari IndexedDB + tarikan `sync/master` — jangan pernah cache `GET /api/**` di Cache API. |
+| R6 | **Service worker menyajikan data master basi** | Harga lama tampil setelah admin mengubah tier | Cache shell only (aset) untuk `sw.js` dengan `CACHE_VERSION = "pos-grosir-v6"` (naikkan versi setiap rilis agar cache lama dibuang); data master selalu dari IndexedDB + tarikan `sync/master` — jangan pernah cache `GET /api/**` di Cache API. |
 | R7 | **Clock perangkat meleset** | `occurredAt` aneh, laporan harian meleset | Validasi skew di sync (§5.4), tampilkan jam server di UI, jadwal kerja dihitung dari zona toko (Asia/Jakarta) eksplisit. |
-| R8 | **Barcode scanner HID vs keyboard biasa** | Input ganda/pertama terpotong, produk salah | Pola `keydown` dengan prefix/delimiter + auto-commit 40ms (`useBarcodeScanner`), validasi panjang-12–13 digit ke `GET /products/barcode/:code`. |
+| R8 | **Barcode scanner HID vs keyboard biasa** | Input ganda/pertama terpotong, produk salah | Listener global `keydown` (capture) yang hanya aktif saat fokus bukan `input`/`textarea`/`select`/`contenteditable`; jeda antar-ketikan ≤50 ms menandai input scanner, commit saat `Enter`, kode minimal 4 karakter, dedupe 500 ms; listener nonaktif saat modal kamera/pembayaran/produk/pelanggan atau struk terbuka. Normalisasi/validasi di `src/lib/barcode.ts`; kamera lewat `CameraScanner.tsx` (`BarcodeDetector`, fallback lazy `@zxing/browser`), hasil akhirnya tetap `GET /api/products/barcode/:code`. |
 | R9 | **Backup & kehilangan file DB** | SD card/hosting rusak = seluruh riwayat hilang | Cron harian `sqlite3 ... ".backup"` + salin ke 2 lokasi (disk lokal + cloud gratis), dicek otomatis: bila backup gagal → AuditLog + banner Owner. |
 | R10 | **Perilaku print berbeda antar browser/OS** | Faktur terpotong, struk melebar | Print view minimalis (sedikit CSS), tombol preview ukuran kertas, preferensi `thermal_width` 58/80mm, uji coba fisik di 2 printer sebelum rilis. |
 | R11 | **Nomor faktur client-generated** berirama dengan penghapusan data manual | Kode ganda jika ada intervensi manual DB | Unique index `Sale.code` + deteksi kolisi saat sync (`ALREADY_EXISTS`), kebijakan: koreksi selalu lewat void, tidak pernah hapus baris. |

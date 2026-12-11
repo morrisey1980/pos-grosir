@@ -229,6 +229,7 @@ docker compose -f docker-compose.demo.yml --profile init run --rm init
 - **Base path** di-inline saat build. Bila mengganti subpath, ubah sekaligus:
   `build.args.NEXT_PUBLIC_BASE_PATH`, `.env.production`, `location` nginx, dan
   `APP_ORIGIN`/`ALLOWED_ORIGINS` bila host berubah.
+- **Kamera untuk scan (opsional)**: fitur scan kamera di `/kasir` hanya berjalan di **HTTPS atau localhost**. Demo ini sudah HTTPS, jadi tidak ada konfigurasi server tambahan selain header `Permissions-Policy: camera=(self), microphone=()` yang dikirim aplikasi; pastikan nginx tidak menghapus/menimpa header itu. Izin kamera diminta **per-browser oleh pengguna** dan tidak bisa dipaksakan dari server — pengguna cukup mengizinkan kamera di pengaturan situs.
 - **Healthcheck** memakai `node -e fetch(...)` ke
   `/demo-vibeumkm-grosir/api/health` sehingga tidak bergantung pada `wget`.
 - **Reset demo**: hapus `data/pos.db*`, lalu jalankan ulang langkah 4.
@@ -247,6 +248,8 @@ docker compose -f docker-compose.demo.yml --profile init run --rm init
 | `SQLITE_READONLY` / gagal tulis DB | jalankan ulang service `init` (men-chown `/data` ke 1001) |
 | `PrismaClientInitializationError` | `DATABASE_URL=file:/data/pos.db` dan volume `./data:/data` terpasang |
 | nginx 502 | app belum healthy, atau container nginx tidak satu network `koperasi-public` |
+| Scan kamera minta HTTPS / tidak muncul | buka lewat `https://agenticcoder.my.id/...` (bukan `http://` atau `IP:port`); pastikan nginx meneruskan header `Permissions-Policy` |
+| Izin kamera ditolak / kamera tidak ditemukan | izin bersifat per-browser: izinkan kamera di pengaturan situs lalu tekan **Coba lagi**; bila tetap gagal, tutup aplikasi lain yang memakai kamera. Di iOS/Safari deteksi memakai fallback `@zxing/browser`, bukan `BarcodeDetector` |
 
 ---
 

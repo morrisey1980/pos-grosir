@@ -30,6 +30,7 @@
   },
   "dependencies": {
     "@prisma/client": "6.19.3",
+    "@zxing/browser": "^0.2.1",
     "bcryptjs": "3.0.3",
     "jose": "6.2.18",
     "next": "15.5.29",

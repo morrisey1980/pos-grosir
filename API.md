@@ -60,7 +60,7 @@ Tabel berikut mencakup 43 modul route (`src/app/api/**/route.ts`); satu path dap
 | GET | `/api/customers/[id]/receivables` | OWNER, ADMIN | Piutang milik satu pelanggan |
 | GET, PATCH, DELETE | `/api/customers/[id]` | GET: Semua; PATCH/DELETE: OWNER, ADMIN | Detail dan ubah pelanggan |
 | GET, POST | `/api/customers` | GET: Semua; POST: OWNER, ADMIN | Daftar dan buat pelanggan |
-| GET | `/api/products/barcode/[code]` | Semua | Cari produk berdasarkan barcode |
+| GET | `/api/products/barcode/[code]` | Semua (`product.view`) | Cari produk berdasarkan `barcode`, fallback SKU (case-tolerant) |
 | GET, PUT | `/api/products/[id]/prices` | GET: Semua; PUT: OWNER, ADMIN | Harga bertingkat produk |
 | GET, PATCH, DELETE | `/api/products/[id]` | GET: Semua; PATCH/DELETE: OWNER, ADMIN | Detail dan ubah produk |
 | GET | `/api/products/[id]/stock` | Semua | Stok satu produk |
@@ -98,6 +98,40 @@ Tabel berikut mencakup 43 modul route (`src/app/api/**/route.ts`); satu path dap
 | POST | `/api/users/[id]/reset-password` | OWNER | Reset kata sandi pengguna |
 
 > Catatan: `customers/[id]/prices`, `products/[id]/prices`, dan `products/[id]/stock` memakai `[id]` sebagai path parameter. Untuk piutang, ganti `[id]` pada `/api/receivables/[id]/payments` dengan `saleId`.
+
+### `GET /api/products/barcode/[code]`
+
+Lookup produk untuk alur scan kasir. Izin `product.view`, sehingga bisa dipakai OWNER, ADMIN, dan KASIR. Kode di-trim lebih dulu, lalu dicari bertahap:
+
+1. `barcode` persis (barcode unik, jadi pemilik kode menang).
+2. Fallback `sku` — cocok persis maupun dalam bentuk UPPERCASE. Ini kompensasi karena SQLite tidak punya `mode: "insensitive"`, sehingga SKU yang diketik dengan kapitalisasi berbeda tetap ditemukan.
+
+Produk nonaktif (`isActive: false`) tidak ikut terambil. Bila tidak ada yang cocok, respons `404` dengan `error.code = "NOT_FOUND"`.
+
+Untuk pemanggil tanpa izin `cost.view` (mis. KASIR), field biaya — `costPrice`, `lastCostPrice`, `unitCost`, `profit`, `margin` — **tidak disertakan**; bentuk produk mengikuti `ProductDto` yang sama dengan endpoint produk lain.
+
+```json
+{
+  "ok": true,
+  "data": {
+    "product": {
+      "id": "<productId>",
+      "sku": "GULA-1KG",
+      "barcode": "8991234567890",
+      "name": "Gula Pasir 1 kg"
+    }
+  }
+}
+```
+
+Field lain mengikuti `ProductDto`. Contoh gagal:
+
+```json
+{
+  "ok": false,
+  "error": { "code": "NOT_FOUND", "message": "Produk tidak ditemukan" }
+}
+```
 
 ### `GET /api/products/stock/low`
 

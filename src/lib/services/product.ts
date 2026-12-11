@@ -83,11 +83,24 @@ export async function getByBarcode(
   code: string,
   session: SessionUser
 ): Promise<ProductDto> {
-  const row = await db.product.findFirst({
-    where: { barcode: code, isActive: true },
-    select:
-      has(session.role, "cost.view") ? productOwnerSelect : productBaseSelect,
+  // Scanner HID / input manual: trim spasi. Dua tahap dengan prioritas jelas —
+  // barcode dulu (unik, pemilik kode menang), baru fallback SKU. SQLite tidak
+  // punya `mode: "insensitive"`, jadi SKU dibandingkan persis + versi uppercase.
+  const term = code.trim();
+  const select = has(session.role, "cost.view") ? productOwnerSelect : productBaseSelect;
+
+  let row = await db.product.findFirst({
+    where: { isActive: true, barcode: term },
+    select,
   });
+
+  if (!row) {
+    row = await db.product.findFirst({
+      where: { isActive: true, sku: { in: [term, term.toUpperCase()] } },
+      select,
+    });
+  }
+
   if (!row) throw AppError.notFound("Produk tidak ditemukan");
   return toProductDto(row as ProductRow, session.role);
 }

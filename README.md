@@ -73,6 +73,27 @@ Hak akses berasal dari matriks permission di `src/lib/permissions.ts`, bukan dar
 
 Alur khas kasir: pilih produk → tentukan satuan (harga bertingkat dihitung ulang dari konversi) → pilih pelanggan → pilih Tunai atau TEMPO → cetak struk 58 mm, surat jalan A4, atau faktur A4. Jika perangkat offline, transaksi masuk ke outbox IndexedDB lalu dikirim lewat `POST /api/sync/transactions` saat koneksi kembali. Detail kontrak API ada di [API.md](./API.md).
 
+## Scan barcode di kasir
+
+Halaman `/kasir` menerima barcode lewat dua jalur yang bisa dipakai bergantian:
+
+| Mode | Cara kerja | Catatan |
+| --- | --- | --- |
+| **Scanner HID/USB/Bluetooth** | Perangkat mengirim karakter seperti keyboard, diakhiri `Enter` | Bekerja saat fokus di kolom scan maupun lewat listener global `keydown` saat fokus bukan di input. Syarat listener global: jeda antar karakter ≤ 50 ms, diakhiri `Enter`, kode ≥ 4 karakter, dedupe 500 ms, dan listener nonaktif saat modal/struk terbuka. |
+| **Scan kamera** | Modal pratinjau dengan pemilih kamera (`<select>`) dan tombol **Senter** bila perangkat mendukung | Deteksi memakai `BarcodeDetector` bila tersedia (Chrome/Android), fallback lazy `@zxing/browser` untuk perangkat tanpa API tersebut (mis. iOS/Safari). Format: ean_13, ean_8, code_128, code_39, upc_a, upc_e, itf, qr_code. |
+
+Hasil scan langsung masuk keranjang. Jika produk tidak ditemukan, muncul toast dan modal **Menu Produk** terbuka dengan kata kunci hasil scan. Lookup memakai `GET /api/products/barcode/[code]` (izin `product.view`): prioritas field `barcode`, lalu fallback SKU (persis atau UPPERCASE). Saat offline, lookup memakai cache IndexedDB (barcode/SKU/nama), jadi scan tetap bisa dipakai sebelum sinkronisasi.
+
+Kamera hanya berjalan di **HTTPS atau localhost**; server mengirim `Permissions-Policy: camera=(self), microphone=()`. Izin kamera diminta per-browser dan bisa dicabut kapan saja, jadi tidak perlu konfigurasi tambahan di server selain header tersebut.
+
+### Troubleshooting scan
+
+| Gejala | Penyebab & solusi |
+| --- | --- |
+| Pesan izin kamera ditolak | Izin kamera diblokir di pengaturan situs/browser. Izinkan kamera untuk origin ini, lalu tekan **Coba lagi**. |
+| Kamera tidak ditemukan | Tidak ada kamera yang terdeteksi, atau kamera sedang dipakai aplikasi lain. Tutup aplikasi lain, periksa pemilih kamera, lalu muat ulang halaman. |
+| Scan kamera tidak jalan di iOS/Safari | `BarcodeDetector` tidak tersedia, sehingga aplikasi memakai fallback `@zxing/browser`. Pastikan halaman dibuka lewat HTTPS dan tunggu modul fallback selesai dimuat sebelum mengarahkan kamera. |
+
 ## Deploy demo (subpath)
 
 - Deploy demo memakai subpath `/demo-vibeumkm-grosir` (bukan root domain).
@@ -116,7 +137,7 @@ Pemeriksaan tipe: `npx tsc --noEmit`.
 - `TRUST_PROXY` **tidak diset secara default**; nilai yang dikenal hanya `1` atau `"true"` (nilai lain diabaikan). Jangan diset kecuali aplikasi benar-benar berada di belakang reverse proxy tepercaya; bila diset sembarangan, klien dapat memalsukan IP lewat `X-Forwarded-For` untuk menghindari throttle login.
 - Jika diset (`1` atau `"true"`), aplikasi memakai **entri terakhir** `x-forwarded-for` atau `x-real-ip` sebagai IP klien. Tanpa itu, IP dicatat sebagai `unknown` (lihat [Status Remediasi](./SECURITY-AUDIT.md#status-remediasi-30-nov-2026)).
 - `APP_ORIGIN` / `ALLOWED_ORIGINS` adalah **allowlist origin untuk mutasi** (`POST`/`PATCH`/`PUT`/`DELETE`), dipisah koma atau spasi. Bila kosong, aplikasi fallback ke origin request agar dev/LAN tetap berfungsi; di produksi kondisi ini memunculkan warning **sekali per proses**. Isi allowlist dengan origin aplikasi yang sah saat deployment (lihat [Remediasi P1](./SECURITY-AUDIT.md#remediasi-p1-30-nov-2026)).
-- Header keamanan: `Strict-Transport-Security` aktif **hanya di produksi** (`NODE_ENV=production`) dan dimaksudkan untuk deployment HTTPS; tidak dikirim di dev/HTTP LAN. `Content-Security-Policy-Report-Only` dipakai untuk observasi (bukan enforce) dan tidak memaksa `upgrade-insecure-requests`. Service worker dan alur notifikasi PWA tidak diubah.
+- Header keamanan: `Strict-Transport-Security` aktif **hanya di produksi** (`NODE_ENV=production`) dan dimaksudkan untuk deployment HTTPS; tidak dikirim di dev/HTTP LAN. `Content-Security-Policy-Report-Only` dipakai untuk observasi (bukan enforce) dan tidak memaksa `upgrade-insecure-requests`. `Permissions-Policy` mengizinkan kamera untuk origin sendiri (`camera=(self)`) dan mematikan mikrofon (`microphone=()`), sejalan dengan fitur scan kamera di `/kasir`. Service worker memakai `CACHE_VERSION = "pos-grosir-v6"` (precache aset statis, halaman dinamis network-only); alur notifikasi PWA tidak berubah.
 - `AUDIT_SECRET` (grup audit) **wajib diisi di produksi**: tanpa itu tidak ada baris audit unsealed yang ditulis dan muncul `[audit-alert] AUDIT_SECRET_MISSING_IN_PRODUCTION`. Jangan memakai nilai demo atau menyimpannya di repo.
 - `BACKUP_RCLONE_CONFIG` meng-override path config `rclone` untuk offsite; tanpa itu, `RCLONE_CONFIG` memakai default bawaan kode (`scripts/lib/backup-config.ts`). Di host saat ini di-override ke `/home/ferrymorrisey/.config/rclone/rclone.conf` (mode 600, di luar repo) dengan remote `pos-backup:` (Google Drive).
 - `BACKUP_MAX_STATUS_AGE_HOURS` mengatur usia maksimal `lastSuccessAt` untuk healthcheck/prune (default 25 jam).
@@ -128,7 +149,7 @@ Pemeriksaan tipe: `npx tsc --noEmit`.
 
 ## Verifikasi
 
-- `npm test`: **239/239 test (24 file) hijau** (verifikasi 7 Des 2026, suite termasuk role MASTER, layanan pemeliharaan, guard 503, dan anti-leak data modal untuk MASTER).
+- `npm test`: verifikasi terakhir yang tercatat **239 test (24 file) hijau** (7 Des 2026, suite termasuk role MASTER, layanan pemeliharaan, guard 503, dan anti-leak data modal untuk MASTER). Setelah tanggal itu ditambah suite `tests/barcode/scan.test.ts` (helper murni scan) dan `tests/api/products-barcode.test.ts` (lookup barcode/SKU); angka total di atas **belum** menghitung suite baru tersebut.
 - `npx tsc --noEmit`: exit 0, bersih.
 - Build: verifikasi build terakhir — lihat hasil `npm run build` (belum dikonfirmasi lolos pada dokumen ini, jangan menganggap build produksi terverifikasi). Rincian verifikasi remediasi ada di [Status Remediasi](./SECURITY-AUDIT.md#status-remediasi-30-nov-2026).
 - **Production-ready: NO** — review final P1 `PASS` dan `Code-ready: YES`. Jalur backup sudah berjalan: crontab user terpasang (hourly 08:00–20:00 WIB), flashdisk terpasang & terverifikasi, kunci age sudah dites, drill RPO/RTO **LULUS** (backup 1,11 s / restore 1,06 s / gabungan ~2,17 s ≤ 1800 s), offsite Google Drive aktif dengan readback hash identik. Sisa blocker operasional yang jujur: `APP_ORIGIN`/`ALLOWED_ORIGINS` kosong, notifikasi eksternal belum ada (ditunda Owner), crontab di luar jam operasional menunggu Owner, dan client_id rclone shared akan pensiun 2026. Ini bukan defect kode; rincian di [Remediasi P1](./SECURITY-AUDIT.md#remediasi-p1-30-nov-2026).
@@ -140,6 +161,7 @@ Pemeriksaan tipe: `npx tsc --noEmit`.
 - Stok dengan konversi satuan, penyesuaian, pergerakan stok, dan laporan stok.
 - Cetak faktur A4, surat jalan A4, dan struk 58 mm.
 - PWA offline: outbox IndexedDB + sinkronisasi transaksi.
+- **Scan barcode di kasir** dengan dua mode: scanner HID/USB/Bluetooth (keyboard-wedge) dan scan kamera (pemilih kamera + tombol senter).
 - RBAC OWNER/ADMIN/KASIR/MASTER dan audit trail.
 - **Mode pemeliharaan** manual (toggle OWNER/MASTER) dengan pesan generik untuk pengguna lain dan visibilitas penuh untuk MASTER.
 - Halaman kasir yang **identik antar role**; server tetap menegakkan izin `sale.create` dan menyembunyikan harga modal.

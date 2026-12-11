@@ -4,7 +4,7 @@ Semua perubahan tercatat dalam format [Keep a Changelog](https://keepachangelog.
 
 ## [Unreleased] - 2026-12-06
 
-Penambahan role teknis MASTER dan mode pemeliharaan manual, plus perbaikan navigasi halaman.
+Penambahan role teknis MASTER, mode pemeliharaan manual, perbaikan navigasi halaman, serta dua mode scan barcode di halaman kasir.
 
 ### Added
 
@@ -17,6 +17,9 @@ Penambahan role teknis MASTER dan mode pemeliharaan manual, plus perbaikan navig
 - Halaman `/maintenance`, layar peringatan generik, banner, dan kartu kontrol di pengaturan.
 - Deploy demo subpath `/demo-vibeumkm-grosir` (basePath/assetPrefix, manifest dinamis, service worker v4, `output: standalone`, `Dockerfile` + `docker-compose.demo.yml` + nginx).
 - Operasional demo: HTTP Basic Auth (nginx, health tetap publik), reset DB harian 03:00 WIB (`deploy/reset-demo.sh`), dan monitoring 5 menit + auto-restart (`deploy/monitor-demo.sh`, `/etc/cron.d/pos-demo`).
+- **Scan kamera di `/kasir`**: modal pratinjau, pemilih kamera (`<select>`), dan tombol **Senter** bila perangkat mendukung. Deteksi memakai `BarcodeDetector` bila tersedia (Chrome/Android) dan fallback lazy `@zxing/browser` untuk perangkat tanpa API itu (mis. iOS/Safari). Format yang didukung: ean_13, ean_8, code_128, code_39, upc_a, upc_e, itf, qr_code.
+- Pesan error kamera yang ramah (izin ditolak, kamera tidak ditemukan, butuh HTTPS) dengan tombol **Coba lagi**, plus lookup offline lewat cache IndexedDB (barcode/SKU/nama).
+- Test baru: `tests/barcode/scan.test.ts` (helper murni scan) dan `tests/api/products-barcode.test.ts` (lookup barcode/SKU), di luar angka total 239 test yang tercatat sebelumnya.
 
 ### Changed
 
@@ -24,11 +27,22 @@ Penambahan role teknis MASTER dan mode pemeliharaan manual, plus perbaikan navig
 - Halaman kasir kini **identik antar role** (tanpa conditional permission di UI); server tetap menegakkan `sale.create`.
 - Cache IndexedDB naik ke versi 2 dan **tidak pernah** menyimpan `costPrice`/`lastCostPrice`/`unitCost`/`profit`/`margin` untuk role mana pun; cache lama dibersihkan saat upgrade.
 - Pengecekan data modal dipindah ke permission `cost.view` (bukan cek role langsung).
+- Service worker naik ke `CACHE_VERSION = "pos-grosir-v6"`; strategi cache tetap: aset statis di-precache, halaman/RSC dinamis network-only.
+- Header `Permissions-Policy: camera=(self), microphone=()` dikirim agar scan kamera hanya memakai kamera perangkat sendiri dan mikrofon tetap mati.
+- Endpoint `GET /api/products/barcode/[code]` kini memprioritaskan `barcode` lalu fallback SKU (persis atau UPPERCASE), dengan izin `product.view` dan `404 NOT_FOUND` bila tidak ada yang cocok.
 
 ### Fixed
 
 - Menu sidebar (Produk, Pelanggan, Supplier, Stok, Piutang, Penjualan, Pengguna, Pengaturan) yang sebelumnya 404 akibat folder route berbahasa Inggris; folder di-rename ke path Indonesia dan `/laporan` diarahkan ke `/laporan/penjualan`.
 - Perbaikan halaman stok agar sesuai bentuk respons `apiGet` (`body.data`) dan field report/movement setelah rename rute ke `/stok`.
+- Scanner HID kini juga menangkap input lewat listener global `keydown` saat fokus bukan di kolom scan (jeda antar karakter ≤ 50 ms, diakhiri `Enter`, kode ≥ 4 karakter), dan otomatis nonaktif saat modal/struk terbuka.
+- Anti-dobel scan: kode yang sama dalam 500 ms diabaikan agar satu barcode tidak masuk keranjang dua kali.
+- Lookup barcode dengan input SKU tidak lagi gagal karena perbedaan kapitalisasi (fallback SKU persis + UPPERCASE).
+
+### Removed
+
+- Komponen `ProductPicker.tsx` dihapus; pemilihan produk yang tidak ditemukan kini memakai modal **Menu Produk** dengan kata kunci hasil scan.
+- Hook `hooks/useBarcodeScanner.ts` dihapus; logika scan dipindah ke helper yang diuji `tests/barcode/scan.test.ts`.
 
 ### Security
 
